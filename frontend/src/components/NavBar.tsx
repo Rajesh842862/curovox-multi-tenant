@@ -1,25 +1,46 @@
 import { ChartPie, ChevronLeft, RotateCcw } from "lucide-react";
+import { LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons";
+import { App as AntApp, Avatar, Button, Descriptions, Divider, Dropdown, Modal, Tag, Tooltip } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import LOGO from "../assets/logo/CurovoxPlusLogo.png";
 import DarkLogo from "../assets/logo/DarkModeCurovoxPlusLogo.png"
-import TamsenLogo from "../assets/logo/TamsenLogo.png";
 import useAlert from "../context/useAlert";
-import useDemoShortcut from "../hooks/useDemoShortcut";
 import FullscreenToggle from "./FullscreenToggle";
 import ResetConfirmModal from "./ResetConfirmModal";
 import ThemeToggle from "./ThemeToggle";
 import useTheme from "../context/Theme/useTheme";
+import { useSession } from "../context/SessionContext";
+import { getLoginPath } from "../auth/loginRoutes";
 
-const NavBar = () => {
+interface NavBarProps {
+	variant?: "monitor" | "management";
+	collapsed?: boolean;
+	onToggleSidebar?: () => void;
+	onOpenMobileMenu?: () => void;
+}
+
+const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpenMobileMenu }: NavBarProps) => {
   const navigate = useNavigate();
 
-  const { isDemoMode } = useDemoShortcut();
+  const management = variant === "management";
+  const { identity, logout } = useSession();
+  const { message } = AntApp.useApp();
 
-    const { theme } = useTheme();
+  const { theme } = useTheme();
 
-  const { connectionStatus, alerts, resetAlerts } = useAlert();
+  const { connectionStatus, alerts, resetAlerts, monitorClientId } = useAlert();
+  const resetAllowed = identity?.role === "super_admin"
+    ? Boolean(monitorClientId)
+    : identity?.resetPermission === "allowed";
+  const resetAvailable = Boolean(identity && resetAllowed);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [profile, setProfile] = useState<{ email: string; clientName: string | null; clientCode: string | null } | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [logoutPending, setLogoutPending] = useState(false);
 
   const closeResetModal = useCallback((): void => {
     setShowResetModal(false);
@@ -29,7 +50,8 @@ const NavBar = () => {
 
   const handleNavigate = (): void => {
     if (isDashboard === "/") {
-      navigate("/dashboard");
+      // A Super Admin has no client-scoped dashboard; return to management.
+      navigate(identity?.role === "super_admin" ? "/admin" : "/dashboard");
     } else if (isDashboard === "/dashboard") {
       navigate("/");
     } else if (isDashboard === "/reports") {
@@ -39,44 +61,88 @@ const NavBar = () => {
     }
   };
 
-  const locationName = alerts[0]?.location || localStorage.getItem("lastLocation");
+  // Never retain a previous tenant's location after monitoring scope changes.
+  const locationName = identity ? alerts[0]?.location : undefined;
+
+  const initials = identity?.name.split(/\s+/).filter(Boolean).slice(0, 2)
+    .map((part) => part[0]?.toUpperCase()).join("") || "SA";
+  const isClientUser = identity?.role === "user" && !management;
 
   useEffect(() => {
-    if (alerts.length > 0 && alerts[0]?.location) {
-      localStorage.setItem("lastLocation", alerts[0].location);
+    if (!accountOpen || !isClientUser || profile) return;
+    const controller = new AbortController();
+    setProfileLoading(true);
+    setProfileError("");
+    void fetch("/api/auth/profile", { credentials: "include", signal: controller.signal })
+      .then(async (response) => {
+        const payload = await response.json() as {
+          profile?: { email: string; clientName: string | null; clientCode: string | null };
+          message?: string;
+        };
+        if (!response.ok || !payload.profile) throw new Error(payload.message ?? "Profile unavailable.");
+        setProfile(payload.profile);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setProfileError(error instanceof Error ? error.message : "Profile unavailable.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setProfileLoading(false);
+      });
+    return () => controller.abort();
+  }, [accountOpen, isClientUser, profile]);
+
+  const handleLogout = async (): Promise<void> => {
+    if (logoutPending) return;
+    setLogoutPending(true);
+    try {
+      await logout();
+      setLogoutOpen(false);
+      setAccountOpen(false);
+       navigate(getLoginPath(identity), { replace: true });
+    } catch {
+      message.error("Unable to logout. Please try again.");
+    } finally {
+      setLogoutPending(false);
     }
-  }, [alerts]);
+  };
 
   return (
-    <div id="#topbar" className="topbar w-full ">
+    <div className={`topbar w-full ${management || !identity ? "topbar-management" : ""}`}>
       <div className="topbar-left sm:gap-0 ">
         <div className="curovoxplusLogo">
           <img src={`${theme==="light"?LOGO:DarkLogo}`} className="rounded-sm" alt="LOGO" />
         </div>
-        <span className="topbar-title">Wireless Nurse Call Bell</span>
+         {identity && !management && <span className="topbar-title">Wireless Nurse Call Bell</span>}
       </div>
 
+      {management && (
+        <>
+          <Button type="text" className="management-sidebar-toggle" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+            icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={onToggleSidebar} />
+          <Button type="text" className="management-mobile-toggle" aria-label="Open navigation"
+            icon={<MenuUnfoldOutlined />} onClick={onOpenMobileMenu} />
+        </>
+      )}
       <div className="topbar-right">
-        <div className="status-bar">
+        {identity && !management && <div className="status-bar">
           <div className={`status-dot ${connectionStatus}`} />
           <span className={`status-text ${connectionStatus}`}>{connectionStatus.toUpperCase()}</span>
-        </div>
+        </div>}
 
-        <span className="topbar-badge">
+        {identity && !management && <span className="topbar-badge">
           {alerts.length === 0 ? `NO ACTIVE ALERTS    ` : <span className="">{alerts.length} ACTIVE</span>}
-        </span>
+        </span>}
 
-        {alerts.length > 0 && (
+        {identity && !management && resetAvailable && alerts.length > 0 && (
           <div className="reset-alerts-btn" onClick={() => setShowResetModal(true)}>
             <RotateCcw size={14} />
             Reset Alerts
           </div>
         )}
 
-        <div>{isDemoMode && <span className="location-badge">Demo Mode</span>}</div>
-        {(locationName && !isDemoMode ) && <span className="location-badge">{locationName}</span>}
+        {(identity && !management && locationName) && <span className="location-badge">{locationName}</span>}
 
-        <div onClick={handleNavigate} className={isDashboard === "/" ? "reports-badge" : "nav-back"}>
+        {identity && !management && <div onClick={handleNavigate} className={isDashboard === "/" ? "reports-badge" : "nav-back"}>
           {isDashboard === "/" ? (
             <>
               <ChartPie size={18} />
@@ -88,15 +154,94 @@ const NavBar = () => {
               <span className="relative right-1.5">Back</span>
             </>
           )}
-        </div>
+        </div>}
 
         <FullscreenToggle />
         <ThemeToggle />
+        {management && identity && (
+          <Dropdown trigger={["click"]} open={accountOpen} onOpenChange={setAccountOpen}
+            menu={{ onKeyDown: (event) => {
+              if (event.key === "Escape") setAccountOpen(false);
+            }, items: [{
+            key: "logout", icon: <LogoutOutlined />, label: "Logout",
+             onClick: () => void logout().then(() => navigate(getLoginPath(identity), { replace: true })),
+          }] }}>
+            <button type="button" className="management-user" aria-label="Open user menu"
+              aria-expanded={accountOpen} onKeyDown={(event) => {
+                if (event.key === "Escape") setAccountOpen(false);
+              }}>
+              <Avatar size="small">{initials}</Avatar>
+              <span className="management-user-copy">
+                <strong>{identity.name}</strong>
+                <Tag color="cyan">Super Admin</Tag>
+              </span>
+            </button>
+          </Dropdown>
+        )}
+        {isClientUser && identity && (
+          <div className="client-profile-anchor">
+            <Tooltip title="My Profile">
+              <Dropdown
+              trigger={["click"]}
+              placement="bottomRight"
+              open={accountOpen}
+              onOpenChange={setAccountOpen}
+              dropdownRender={() => (
+                <div className="client-profile-dropdown" role="dialog" aria-label="My Profile">
+                  <div className="client-profile-heading">
+                    <Avatar className="client-profile-large-avatar" size={44}>{initials}</Avatar>
+                    <div className="client-profile-heading-copy">
+                      <strong>{identity.name}</strong>
+                      <span>User</span>
+                    </div>
+                  </div>
+                  <Divider />
+                  {profileLoading ? (
+                    <div className="client-profile-status">Loading profile…</div>
+                  ) : profileError ? (
+                    <div className="client-profile-status client-profile-error">{profileError}</div>
+                  ) : (
+                    <Descriptions className="client-profile-details" size="small" column={1} colon={false}>
+                      <Descriptions.Item label="Email">
+                        <span className="client-profile-value" title={profile?.email}>{profile?.email ?? "—"}</span>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Client name">
+                        <span className="client-profile-value" title={profile?.clientName ?? undefined}>{profile?.clientName ?? "—"}</span>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Client code">
+                        <span className="client-profile-value">{profile?.clientCode ?? identity.clientCode ?? "—"}</span>
+                      </Descriptions.Item>
+                    </Descriptions>
+                  )}
+                  <Divider />
+                  <button
+                    type="button"
+                    className="client-profile-logout"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      setLogoutOpen(true);
+                    }}
+                    disabled={logoutPending}
+                  >
+                    <LogoutOutlined />
+                    Logout
+                  </button>
+                </div>
+              )}
+              >
+                <button
+                  type="button"
+                  className="client-profile-trigger"
+                  aria-label="Open profile menu"
+                  aria-expanded={accountOpen}
+                >
+                  <Avatar className="client-profile-avatar" size={32}>{initials}</Avatar>
+                </button>
+              </Dropdown>
+            </Tooltip>
+          </div>
+        )}
       </div>
-      {/* Bottom Right Tamsen Logo */}
-      {/* <div className="fixed bottom-5 right-7  z-50 pointer-events-none">
-        <img src={TamsenLogo} alt="Tamsen" className="h-[clamp(1rem,4vw,2rem)] w-auto object-contain " />
-      </div> */}
 
       <ResetConfirmModal
         isOpen={showResetModal}
@@ -106,6 +251,24 @@ const NavBar = () => {
         }}
         onCancel={closeResetModal}
       />
+      {isClientUser && (
+        <Modal
+          className="client-logout-modal"
+          centered
+          title="Confirm Logout"
+          open={logoutOpen}
+          confirmLoading={logoutPending}
+          okText="Logout"
+          cancelText="Cancel"
+          okButtonProps={{ danger: true }}
+          onCancel={() => {
+            if (!logoutPending) setLogoutOpen(false);
+          }}
+          onOk={() => void handleLogout()}
+        >
+          Are you sure you want to logout? Live monitoring will stop on this device.
+        </Modal>
+      )}
     </div>
   );
 };

@@ -3,29 +3,73 @@ import { io,} from "socket.io-client";
 import type { Socket } from "socket.io-client";
 import { AlertContext } from "./AlertContext";
 import { Alert, AlertContextValue, ConnectionStatus, ProcessedReport, ReportResponse, ServerError } from "../types";
-import useDemoShortcut from "../hooks/useDemoShortcut";
+import { useSession } from "./SessionContext";
+import {
+	dispatchSessionEnded,
+	getSessionGeneration,
+	isCurrentSessionGeneration,
+} from "./sessionLifecycle";
+import { frontendEnvironment } from "../config/environment";
 
-const API_URL = import.meta.env.VITE_SERVER_APP_URL || "";
-const SOCKET_PATH = import.meta.env.VITE_SOCKET_PATH || "/socket.io";
+const API_URL = frontendEnvironment.serverAppUrl;
+const SOCKET_PATH = frontendEnvironment.socketPath;
+
+const emptyReportResponse = (): ReportResponse => ({
+	success: false,
+	data: [],
+	counts: {
+		total_count: 0,
+		calling_count: 0,
+		emergency_count: 0,
+		code_blue_count: 0,
+		cancel_count: 0,
+		acknowledged_count: 0,
+		reset_count: 0,
+		bed_count: 0,
+		toilet_count: 0,
+	},
+});
 
 interface AlertProviderProps {
 	children: React.ReactNode;
 }
 
 const AlertProvider = ({ children }: AlertProviderProps) => {
+	const { identity, authLoading } = useSession();
 	const [isUnlocked, setIsUnlocked] = useState(false);
+	const [isCheckingAudio, setIsCheckingAudio] = useState(false);
 	const [alerts, setAlerts] = useState<Alert[]>([]);
+	const [monitorClientId, setMonitorClientId] = useState<number | null>(null);
 	const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connecting");
 	const [serverError, setServerError] = useState<ServerError | null>(null);
 	const socketRef = useRef<Socket | null>(null);
 	const audioRef = useRef<HTMLAudioElement | null>(null);
 	const sirenRef = useRef<HTMLAudioElement | null>(null);
+	const readyAudioRef = useRef<HTMLAudioElement | null>(null);
+	const unlockPendingRef = useRef(false);
+	const audioGenerationRef = useRef(0);
 	const isUnlockedRef = useRef<boolean>(false);
 	const alertCounter = useRef<number>(0);
 	const alertsRef = useRef<Alert[]>([]);
 	const lastSnapshotKeyRef = useRef<string>("");
 	const currentAudioKeyRef = useRef<string | null>(null);
 	const audioFailedKeyRef = useRef<string | null>(null);
+	const monitorGenerationRef = useRef(0);
+	const autoUnlockAttemptedRef = useRef<string | null>(null);
+
+	useEffect(() => {
+		// A selected client is scoped to the current authenticated identity.
+		setMonitorClientId(null);
+		autoUnlockAttemptedRef.current = null;
+		// Never carry a previous identity's monitoring error into a new login.
+		setServerError(null);
+		setFrom("");
+		setTo("");
+		setReportData([]);
+		setFormError("");
+		setFormLoading(false);
+		setExcelData(emptyReportResponse());
+	}, [identity?.clientId, identity?.id, identity?.role]);
 
 	const [from, setFrom] = useState("");
 	const [to, setTo] = useState("");
@@ -48,9 +92,6 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		},
 	});
 
-	// demo page Navigate
-	  useDemoShortcut();
-	
 	const priorityMap: Record<string, number> = {
 		"code blue": 1,
 		emergency: 2,
@@ -58,20 +99,29 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 	};
 
 	const alertSourceKey = (alert: Alert): string =>
-		`${alert.room}::${alert.device_type.toLowerCase()}`;
+		JSON.stringify([alert.room, alert.floor, alert.tower, alert.location, alert.placeType, alert.device_type.toLowerCase()]);
 
 	const alertPlaybackKey = (alert: Alert): string =>
 		`${alert.sno}::${alertSourceKey(alert)}::${(alert.callType || "").toLowerCase()}`;
 
-	const enableAudio = (): void => {
-		if (isUnlockedRef.current) return;
+	const startUnlock = (checking: boolean): void => {
+		const authorizedClient = identity?.role === "user" ? identity.clientId : monitorClientId;
+		// Unlocking is allowed only after authentication, authorization, and a
+		// live tenant-scoped connection. The provider remains mounted across
+		// report navigation, so the same audio controller continues to serve
+		// Live Monitor, Dashboard, and report surfaces.
+		if (isUnlockedRef.current || unlockPendingRef.current ||
+			!authorizedClient || connectionStatus !== "connected") return;
 
-		isUnlockedRef.current = true;
-		setIsUnlocked(true);
-
-		const readyAudio = new Audio(`${import.meta.env.BASE_URL}System Ready.mp3`);
+		const readyAudio = new Audio(`${frontendEnvironment.appBasePath}System Ready.mp3`);
+		const generation = audioGenerationRef.current;
+		readyAudioRef.current = readyAudio;
+		unlockPendingRef.current = true;
+		if (checking) setIsCheckingAudio(true);
 
 		readyAudio.onended = () => {
+			if (generation !== audioGenerationRef.current) return;
+			readyAudioRef.current = null;
 			const currentAlerts = alertsRef.current;
 
 			if (currentAlerts.length > 0) {
@@ -79,21 +129,85 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 			}
 		};
 
-		readyAudio.play().catch(() => {});
+		readyAudio.play().then(() => {
+			if (generation !== audioGenerationRef.current) {
+				readyAudio.pause();
+				return;
+			}
+			unlockPendingRef.current = false;
+			isUnlockedRef.current = true;
+			setIsCheckingAudio(false);
+			setIsUnlocked(true);
+		}).catch(() => {
+			if (generation !== audioGenerationRef.current) return;
+			readyAudioRef.current = null;
+			unlockPendingRef.current = false;
+			isUnlockedRef.current = false;
+			setIsCheckingAudio(false);
+			setIsUnlocked(false);
+		});
 	};
 
+	const enableAudio = (): void => startUnlock(false);
+
+	// Try playback automatically when entering or re-entering an authorized
+	// authenticated surface. The unlocked state is set only after play()
+	// succeeds; if the browser blocks playback, the original Audio Locked
+	// fallback remains available on Live Monitor.
 	useEffect(() => {
-		const unlockAudio = () => {
-			enableAudio();
-		};
+		if (authLoading || !identity) return;
+		const authorizedClient = identity.role === "user" ? identity.clientId : monitorClientId;
+		if (!authorizedClient || connectionStatus !== "connected" || isUnlocked) return;
 
-		window.addEventListener("click", unlockAudio, { once: true });
+		const attemptKey = `${authorizedClient}:${audioGenerationRef.current}`;
+		if (autoUnlockAttemptedRef.current === attemptKey) return;
 
+		autoUnlockAttemptedRef.current = attemptKey;
+		startUnlock(true);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [authLoading, identity, monitorClientId, connectionStatus, isUnlocked]);
+
+	// While locked, a genuine interaction on any authenticated monitoring
+	// surface may satisfy the browser's autoplay policy.
+	useEffect(() => {
+		if (!identity || isUnlocked) return;
+		const authorizedClient = identity.role === "user" ? identity.clientId : monitorClientId;
+		if (!authorizedClient || connectionStatus !== "connected") return;
+
+		const retryUnlock = (): void => enableAudio();
+		window.addEventListener("pointerdown", retryUnlock);
+		window.addEventListener("keydown", retryUnlock);
 		return () => {
-			window.removeEventListener("click", unlockAudio);
+			window.removeEventListener("pointerdown", retryUnlock);
+			window.removeEventListener("keydown", retryUnlock);
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	}, [identity, monitorClientId, connectionStatus, isUnlocked]);
+
+	useEffect(() => {
+		const authorizedClient = identity?.role === "user" ? identity.clientId : monitorClientId;
+		if (authorizedClient && connectionStatus === "connected") return;
+		// Invalidate asynchronous playback callbacks whenever authorization or
+		// the monitor lifecycle ends, including logout, scope changes, and
+		// disconnect. Normal route navigation intentionally does not enter this
+		// branch, preserving the active audio controller and alert queue.
+		audioGenerationRef.current++;
+		unlockPendingRef.current = false;
+		isUnlockedRef.current = false;
+		setIsCheckingAudio(false);
+		autoUnlockAttemptedRef.current = null;
+		setIsUnlocked(false);
+		for (const audio of [readyAudioRef.current, audioRef.current, sirenRef.current]) {
+			if (!audio) continue;
+			audio.onended = null;
+			audio.onerror = null;
+			audio.pause();
+			audio.currentTime = 0;
+		}
+		readyAudioRef.current = null;
+		currentAudioKeyRef.current = null;
+		audioFailedKeyRef.current = null;
+	}, [identity?.id, identity?.role, identity?.clientId, monitorClientId, connectionStatus]);
 
 	const stopCurrentAudio = (): void => {
 		if (audioRef.current) {
@@ -113,25 +227,66 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		audioFailedKeyRef.current = null;
 	};
 
-	const resetAlerts = useCallback(async (): Promise<void> => {
-		try {
-			const res = await fetch(`${API_URL}/api/reset-alerts`, { method: "POST" });
-			const data = await res.json();
+	const selectMonitorClient = (clientId: number | null): void => {
+		// Invalidate old callbacks synchronously, before React changes scope.
+		monitorGenerationRef.current++;
+		audioGenerationRef.current++;
+		socketRef.current?.removeAllListeners();
+		socketRef.current?.disconnect();
+		socketRef.current = null;
+		readyAudioRef.current?.pause();
+		readyAudioRef.current = null;
+		unlockPendingRef.current = false;
+		isUnlockedRef.current = false;
+		setIsUnlocked(false);
+		stopCurrentAudio();
+		alertsRef.current = [];
+		lastSnapshotKeyRef.current = "";
+		setAlerts([]);
+		setConnectionStatus("connecting");
+		setMonitorClientId(clientId);
+	};
 
-			if (data.success) {
+	const resetAlerts = useCallback(async (): Promise<void> => {
+		const csrf = document.cookie.split("; ").find((part) => part.startsWith("curovox_csrf="))
+			?.slice("curovox_csrf=".length);
+		const body = identity?.role === "super_admin" && monitorClientId ? { clientId: monitorClientId } : {};
+		try {
+			const res = await fetch(`${API_URL}/api/reset-alerts`, {
+				method: "POST",
+				credentials: "include",
+				headers: {
+					"Content-Type": "application/json",
+					...(csrf ? { "x-csrf-token": decodeURIComponent(csrf) } : {}),
+				},
+				body: JSON.stringify(body),
+			});
+			const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
+
+			if (res.ok && data?.success) {
 				stopCurrentAudio();
 				setAlerts([]);
 				alertsRef.current = [];
 				lastSnapshotKeyRef.current = "";
 				audioFailedKeyRef.current = null;
+				return;
 			}
+
+			setServerError({
+				message: { type: "reset-alerts", message: data?.message ?? "Unable to reset alerts." },
+				time: new Date(),
+			});
 		} catch (err) {
 			console.error("Reset alerts failed:", err);
+			setServerError({
+				message: { type: "reset-alerts", message: "Unable to reset alerts." },
+				time: new Date(),
+			});
 		}
-	}, []);
+	}, [identity?.role, monitorClientId]);
 
 	const playAlertSound = (alert: Alert): void => {
-		if (!isUnlockedRef.current || !alert) return;
+		if (!isUnlockedRef.current || readyAudioRef.current || !alert || !alert.audio) return;
 
 		const url = `${API_URL}${alert.audio}`;
 		const playbackKey = alertPlaybackKey(alert);
@@ -142,6 +297,14 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		const markAudioFailure = (): void => {
 			if (currentAudioKeyRef.current === playbackKey) {
 				audioFailedKeyRef.current = playbackKey;
+				setServerError({
+					message: {
+						type: "AUDIO_PLAYBACK_FAILED",
+						code: "AUDIO_PLAYBACK_FAILED",
+						message: "Audio playback failed. Please check audio access and try again.",
+					},
+					time: new Date(),
+				});
 			}
 		};
 
@@ -183,7 +346,7 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 
 		const playSiren = () => {
 			if (!sirenRef.current) {
-				sirenRef.current = new Audio(`${import.meta.env.BASE_URL}sirensound.mp3`);
+				sirenRef.current = new Audio(`${frontendEnvironment.appBasePath}sirensound.mp3`);
 			}
 
 			const siren = sirenRef.current;
@@ -196,7 +359,16 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 				playVoice();
 			};
 
-			siren.play().catch(() => {});
+			siren.play().catch(() => {
+				setServerError({
+					message: {
+						type: "AUDIO_PLAYBACK_FAILED",
+						code: "AUDIO_PLAYBACK_FAILED",
+						message: "Emergency audio playback failed. Please check audio access.",
+					},
+					time: new Date(),
+				});
+			});
 		};
 
 		playVoice();
@@ -207,13 +379,7 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 
 		if (callType === "cancel" || callType === "acknowledged" || callType === "reset") {
 			setAlerts((prev) => {
-				const updated = prev.filter(
-					(a) =>
-						!(
-							a.room === data.room &&
-							a.device_type.toLowerCase() === data.device_type.toLowerCase()
-						)
-				);
+				const updated = prev.filter((alert) => alertSourceKey(alert) !== alertSourceKey(data));
 
 				alertsRef.current = updated;
 
@@ -241,9 +407,7 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		}
 
 		setAlerts((prev) => {
-			const filtered = prev.filter(
-				(a) => !(a.room === data.room && a.device_type.toLowerCase() === data.device_type.toLowerCase())
-			);
+			const filtered = prev.filter((alert) => alertSourceKey(alert) !== alertSourceKey(data));
 
 			const updated = [...filtered, data];
 
@@ -291,18 +455,39 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 	};
 
 	useEffect(() => {
-		socketRef.current = io(window.location.origin, {
-		path: SOCKET_PATH,
-		transports: ["polling", "websocket"],
-	});
+		if (authLoading || !identity || (identity.role === "super_admin" && !monitorClientId)) {
+			socketRef.current?.disconnect();
+			socketRef.current = null;
+			alertsRef.current = [];
+			lastSnapshotKeyRef.current = "";
+			setAlerts([]);
+			setConnectionStatus("connecting");
+			return;
+		}
+
+		const generationRef = monitorGenerationRef;
+		const generation = ++generationRef.current;
+		const sessionGeneration = getSessionGeneration();
+		socketRef.current = io(`${window.location.origin}/monitor`, {
+			path: SOCKET_PATH,
+			transports: ["polling", "websocket"],
+			withCredentials: true,
+		});
 
 		const socket = socketRef.current;
 
-		socket.on("new-alert", handleNewAlert);
-		socket.on("alert-audio-ready", handleAudioReady);
+		socket.on("new-alert", (data: Alert) => {
+			if (generation === monitorGenerationRef.current) handleNewAlert({ ...data, audio: data.audio ?? "" });
+		});
+		socket.on("alert-audio-ready", (data: Alert) => {
+			if (generation === monitorGenerationRef.current) handleAudioReady(data);
+		});
 
 		socket.on("existing-alerts", (data: Alert[]) => {
+			if (generation !== monitorGenerationRef.current) return;
 			if (!Array.isArray(data)) return;
+			data = data.map((alert) => ({ ...alert, audio: alert.audio ?? "" }));
+			setConnectionStatus("connected");
 
 			const maxSnapshotSno = data.reduce(
 				(max, alert) => Math.max(max, Number(alert.sno) || 0),
@@ -392,19 +577,95 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		});
 
 		socket.on("connect", () => {
-			setConnectionStatus("connected");
+			if (generation !== monitorGenerationRef.current) return;
+			setConnectionStatus("connecting");
 			setServerError(null);
+			if (identity.role === "super_admin" && monitorClientId) socket.emit("select-client", monitorClientId);
 		});
 
 		socket.on("disconnect", () => {
+			if (generation !== monitorGenerationRef.current) return;
+			alertsRef.current = [];
+			setAlerts([]);
+			lastSnapshotKeyRef.current = "";
 			setConnectionStatus("disconnected");
 		});
 
 		socket.on("connect_error", () => {
+			if (generation !== monitorGenerationRef.current) return;
+			setConnectionStatus("disconnected");
+			setServerError({
+				message: {
+					type: "MONITORING_CONNECTION_FAILED",
+					code: "MONITORING_CONNECTION_FAILED",
+					message: "Monitoring connection unavailable. Retrying...",
+				},
+				time: new Date(),
+			});
+		});
+
+		socket.on("session-ended", (data: { reason?: string }) => {
+			if (generation !== monitorGenerationRef.current || !isCurrentSessionGeneration(sessionGeneration)) return;
+			if (data.reason === "manual_logout") {
+				// Normal logout intentionally revokes this socket. It is an
+				// expected teardown of the previous session, not an expiry of
+				// the next session that may be established immediately after it.
+				stopCurrentAudio();
+				readyAudioRef.current?.pause();
+				readyAudioRef.current = null;
+				isUnlockedRef.current = false;
+				unlockPendingRef.current = false;
+				setIsUnlocked(false);
+				setIsCheckingAudio(false);
+				setAlerts([]);
+				alertsRef.current = [];
+				lastSnapshotKeyRef.current = "";
+				audioFailedKeyRef.current = null;
+				setServerError(null);
+				setConnectionStatus("disconnected");
+				return;
+			}
+			dispatchSessionEnded({ generation: sessionGeneration, reason: data.reason });
+			stopCurrentAudio();
+			readyAudioRef.current?.pause();
+			readyAudioRef.current = null;
+			isUnlockedRef.current = false;
+			unlockPendingRef.current = false;
+			setIsUnlocked(false);
+			setIsCheckingAudio(false);
+			setAlerts([]);
+			alertsRef.current = [];
+			lastSnapshotKeyRef.current = "";
+			audioFailedKeyRef.current = null;
+			setServerError({
+				message: {
+					type: "session-ended",
+					message: "Your monitoring session has ended. Please sign in again.",
+					error: data.reason,
+				},
+				time: new Date(),
+			});
+			setConnectionStatus("disconnected");
+		});
+		socket.on("monitoring-unavailable", () => {
+			if (generation !== monitorGenerationRef.current) return;
+			stopCurrentAudio();
+			readyAudioRef.current?.pause();
+			readyAudioRef.current = null;
+			isUnlockedRef.current = false;
+			unlockPendingRef.current = false;
+			setIsUnlocked(false);
+			setIsCheckingAudio(false);
+			// A revoked or deactivated selection is no longer authorized.
+			setMonitorClientId(null);
+			setAlerts([]);
+			alertsRef.current = [];
+			lastSnapshotKeyRef.current = "";
 			setConnectionStatus("disconnected");
 		});
 
 		socket.on("server-error", (data: { message: ServerError["message"]; time: string }) => {
+			if (generation !== monitorGenerationRef.current) return;
 			setServerError({
 				message: data.message,
 				time: new Date(data.time),
@@ -414,6 +675,7 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		});
 
 		socket.on("reset-alerts", () => {
+			if (generation !== monitorGenerationRef.current) return;
 			stopCurrentAudio();
 			setAlerts([]);
 			alertsRef.current = [];
@@ -422,24 +684,33 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		});
 
 		return () => {
-			socket.off("new-alert", handleNewAlert);
-			socket.off("alert-audio-ready", handleAudioReady);
+			generationRef.current++;
+			alertsRef.current = [];
+			lastSnapshotKeyRef.current = "";
+			setAlerts([]);
+			socket.off("new-alert");
+			socket.off("alert-audio-ready");
 			socket.off("existing-alerts");
 			socket.off("reset-alerts");
 			socket.off("connect");
 			socket.off("disconnect");
 			socket.off("connect_error");
+			socket.off("session-ended");
+			socket.off("monitoring-unavailable");
 			socket.off("server-error");
 			socket.disconnect();
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	}, [authLoading, identity?.id, identity?.role, monitorClientId]);
 
 	const contextValue: AlertContextValue = {
 		alerts,
 		setAlerts,
+		monitorClientId,
+		selectMonitorClient,
 		isUnlocked,
 		setIsUnlocked,
+		isCheckingAudio,
 		connectionStatus,
 		setConnectionStatus,
 		serverError,

@@ -1,24 +1,27 @@
 import axios from "axios";
 import { CalendarDays } from "lucide-react";
-import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Bounce, ToastContainer, toast } from "react-toastify";
+import { useRef } from "react";
 import NurseWorkingLaptop from "../assets/png/NurseWorkingLaptop.png";
 import useTheme from "../context/Theme/useTheme";
 import useAlert from "../context/useAlert";
 import NavBar from "./NavBar";
+import AudioLockedState from "./AudioLockedState";
 import { ReportResponse } from "../types";
+import { frontendEnvironment } from "../config/environment";
+import { requestErrorMessage } from "../api/errorResponse";
+import { dispatchSessionEnded, getSessionGeneration, isCurrentSessionGeneration } from "../context/sessionLifecycle";
+import ReportErrorState from "./ReportErrorState";
 
-const Form = () => {
+const Form = ({ embedded = false }: { embedded?: boolean }) => {
 	const {
-		isUnlocked,
-		enableAudio,
-		alerts,
 		from,
 		setFrom,
 		to,
 		setTo,
 		setReportData,
+		formError,
 		setFormError,
 		formLoading,
 		setFormLoading,
@@ -26,10 +29,19 @@ const Form = () => {
 	} = useAlert();
 
 	const { theme } = useTheme();
+	const [searchParams] = useSearchParams();
+	const selectedClientId = searchParams.get("clientId") ?? "";
 
-	const BASE_URL = import.meta.env.VITE_SERVER_APP_URL || "";
+	const BASE_URL = frontendEnvironment.serverAppUrl;
+	const reportRequestIdRef = useRef(0);
 
 	const getReport = async (): Promise<void> => {
+		const requestId = ++reportRequestIdRef.current;
+		const sessionGeneration = getSessionGeneration();
+		const isCurrentRequest = (): boolean =>
+			requestId === reportRequestIdRef.current &&
+			isCurrentSessionGeneration(sessionGeneration);
+
 		try {
 			if (!from || !to) {
 				toast.error("From Date and To Date are Required !", {
@@ -51,38 +63,55 @@ const Form = () => {
 				});
 				return;
 			}
-			navigate("/reports");
 			setFormError("");
+			setReportData([]);
 			setFormLoading(true);
 
 			const res = await axios.get<ReportResponse>(`${BASE_URL}/api/report`, {
 				params: {
 					fromDate: from,
 					toDate: to,
+					...(selectedClientId ? { clientId: selectedClientId } : {}),
 				},
 			});
 
-			setExcelData(res.data);
+			if (!res.data || res.data.success !== true || !Array.isArray(res.data.data)) {
+				throw new Error("Malformed report response.");
+			}
+			if (!isCurrentRequest()) return;
 
 			const result = res.data.data.sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`) || b.sno - a.sno);
 
+			setExcelData(res.data);
 			setReportData(result);
+			navigate(embedded
+				? `/admin/reports/generated?clientId=${encodeURIComponent(selectedClientId)}&fromDate=${encodeURIComponent(from)}&toDate=${encodeURIComponent(to)}`
+				: `/reports?fromDate=${encodeURIComponent(from)}&toDate=${encodeURIComponent(to)}`);
 		} catch (err) {
-			console.error(err || "Server error");
-			setFormError(`Failed to fetch report`);
+			if (!isCurrentRequest()) return;
+			if (axios.isAxiosError(err) && err.response?.status === 401) {
+				dispatchSessionEnded({ generation: sessionGeneration, reason: "session_expired" });
+				return;
+			}
+			const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+			if (status === 400 || status === 403) {
+				setFormError("");
+				toast.error(
+					requestErrorMessage(
+						axios.isAxiosError(err) ? err.response?.data?.message ?? err : err,
+						"Unable to fetch report."
+					),
+					{ theme: theme === "light" ? "light" : "dark", toastId: "report-request-error" }
+				);
+			} else {
+				setFormError("Report generation failed. Please try again.");
+			}
 		} finally {
-			setFormLoading(false);
+			if (isCurrentRequest()) setFormLoading(false);
 		}
 	};
 
-	const codeBlue = alerts.filter((a) => a.callType?.toLowerCase() === "code blue").sort((a, b) => (b.order ?? 0) - (a.order ?? 0))[0];
 	const navigate = useNavigate();
-	useEffect(() => {
-		if (codeBlue) {
-			navigate("/");
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [codeBlue]);
 
 	const handleClear = (): void => {
 		setFrom("");
@@ -90,23 +119,11 @@ const Form = () => {
 	};
 
 	return (
-		<div className="app-root h-screen  overflow-auto! ">
-			<NavBar />
+		<div className={`app-root h-screen overflow-auto! ${embedded ? "reporting-embedded" : ""} ${formError ? "report-failure-surface" : ""}`}>
+			{!embedded && <NavBar />}
 
-			{!isUnlocked ? (
-				<div className="idle-container fade-animation">
-					<div className="idle-text">
-						AUDIO LOCKED
-						<br />
-						CLICK TO ENABLE ALERT
-					</div>
-
-					<button className="enable-btn" onClick={enableAudio}>
-						ENABLE AUDIO
-					</button>
-				</div>
-			) : (
-				<div className="mt-4">
+			<AudioLockedState>
+			{formError ? <ReportErrorState /> : <div className="mt-4">
 					<h3 className="text-[clamp(1.7rem,4vw,2.2rem)] fade-animation font-medium tracking-widest  uppercase text-(--accent) text-center mt-4 font-[Roboto_Condensed] leading-tight ">
 						Call Activity Reports
 					</h3>
@@ -122,7 +139,7 @@ const Form = () => {
 								src={NurseWorkingLaptop}
 								alt="Calendar"
 							/>
-						</div>
+			</div>
 
 						<div className=" bg-(--form-bg) border border-(--form-transparent)   rounded-xl  flex flex-col w-full max-w-xl    rajesh-shadow  ">
 							<div className="flex items-center gap-3 px-4 py-3 border-b border-(--form-border) ">
@@ -213,8 +230,8 @@ const Form = () => {
 							</div>
 						</div>
 					</div>
-				</div>
-			)}
+			</div>}
+			</AudioLockedState>
 
 			<ToastContainer limit={3} />
 		</div>

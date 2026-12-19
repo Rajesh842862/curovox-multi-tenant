@@ -18,6 +18,6 @@
       "*": ["./*"]
     }
   },
-  "include": ["*.ts", "config/**/*.ts", "controllers/**/*.ts", "routes/**/*.ts", "service/**/*.ts", "utils/**/*.ts", "types/**/*.ts"],
-  "exclude": ["node_modules", "dist", "public"]
+  "include": ["*.ts", "auth/**/*.ts", "config/**/*.ts", "controllers/**/*.ts", "middleware/**/*.ts", "routes/**/*.ts", "scripts/**/*.ts", "service/**/*.ts", "utils/**/*.ts", "types/**/*.ts"],
+  "exclude": ["node_modules", "dist", "public", "**/*.test.ts"]
 }

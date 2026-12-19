@@ -2,10 +2,19 @@ import { Request, Response } from "express";
 import { pool } from "../config/db";
 import reportGenerate from "../utils/reportGenerate";
 import { DailyCallData, GraphDataPoint, ReportCounts } from "../types";
+import { resolveReportClient } from "../reporting/reportAccess";
+import { logger } from "../config/logger";
+import { apiError, developmentErrorCode } from "../middleware/apiError";
+import { errorContext } from "../config/errorContext";
 
 const getWeeklyReports = async (req: Request, res: Response): Promise<void> => {
 	try {
 		const today = new Date();
+		const access = await resolveReportClient(req, pool);
+		if ("status" in access) {
+			res.status(access.status).json(apiError({ code: access.code, message: access.message }));
+			return;
+		}
 
 		const last7Days = new Date();
 		last7Days.setDate(today.getDate() - 6);
@@ -22,13 +31,15 @@ const getWeeklyReports = async (req: Request, res: Response): Promise<void> => {
 		const toDate = formatDate(today);
 
 		const query = `
-      SELECT *
-      FROM ncb_esp
-      WHERE date BETWEEN ? AND ?
+      SELECT n.*
+      FROM ncb_esp n
+      INNER JOIN clients c ON c.client_code = n.client_code
+        AND c.id = ? AND c.status = 'active'
+      WHERE n.date BETWEEN ? AND ?
       ORDER BY date ASC, time ASC, sno ASC
     `;
 
-		const [reports] = await pool.query(query, [fromDate, toDate]);
+		const [reports] = await pool.query(query, [access.client.id, fromDate, toDate]);
 
 		const processedReports = reportGenerate(reports as any);
 
@@ -137,12 +148,19 @@ const getWeeklyReports = async (req: Request, res: Response): Promise<void> => {
 			range: { fromDate, toDate },
 			graphData,
 			todayCounts,
+			client: access.client,
 		});
 	} catch (err) {
-		console.error("Weekly Report Error:", "------------------Weeekly DataBase connection Failed");
-		res.status(500).json({
-			message: "Weeekly Reports DataBase connection Failed",
-		});
+		logger.error({
+			...errorContext(err),
+			event: "weekly_report_request_failed",
+			operation: "get_weekly_reports",
+		}, "Weekly report request failed");
+		res.status(500).json(apiError({
+			code: developmentErrorCode(err, "WEEKLY_REPORT_FAILED"),
+			message: "Weekly report generation failed.",
+			error: err,
+		}));
 	}
 };
 

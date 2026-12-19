@@ -44,6 +44,10 @@ temp/
 
 # OpenCode local MCP config
 opencode.json
+credential.md
+
+# UI verification screenshots may contain local-only visual/test data.
+ui-screenshots/
 
 # Environment files
 .env
@@ -57,7 +61,6 @@ opencode.json
 .playwright-mcp/
 .tmp-playwright-mcp*
 
-AGENTS.md
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
 

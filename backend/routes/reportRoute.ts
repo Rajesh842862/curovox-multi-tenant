@@ -1,8 +1,11 @@
 import express from "express";
 import { getAllReports } from "../controllers/reportController";
+import { requireSession } from "../session/sessionMiddleware";
+import { SessionRepository } from "../session/session.types";
 
-const router = express.Router();
-
-router.get("/", getAllReports);
-
-export default router;
+export default function createReportRouter(sessions: SessionRepository): express.Router {
+	const router = express.Router();
+	router.use(requireSession(sessions));
+	router.get("/", getAllReports);
+	return router;
+}

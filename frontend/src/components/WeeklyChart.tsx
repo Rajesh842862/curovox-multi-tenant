@@ -5,9 +5,10 @@ import { Theme, WeeklyReportResponse } from "../types";
 interface WeeklyChartProps {
 	graphData: WeeklyReportResponse;
 	theme: Theme;
+	reportPath?: string;
 }
 
-const WeeklyChart = ({ graphData, theme }: WeeklyChartProps) => {
+const WeeklyChart = ({ graphData, theme, reportPath = "/form" }: WeeklyChartProps) => {
 	const data = graphData?.graphData || [];
 
 	const sortedData = [...data].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
@@ -43,6 +44,7 @@ const WeeklyChart = ({ graphData, theme }: WeeklyChartProps) => {
 			data: sortedData.map((d) => d.total_calls),
 		},
 	];
+	const highestCallCount = Math.max(...sortedData.map((item) => item.total_calls), 1);
 
 	const options = {
 		chart: {
@@ -60,6 +62,7 @@ const WeeklyChart = ({ graphData, theme }: WeeklyChartProps) => {
 
 			redrawOnWindowResize: true,
 			redrawOnParentResize: true,
+			height: 300,
 		},
 
 		title: {
@@ -104,6 +107,12 @@ const WeeklyChart = ({ graphData, theme }: WeeklyChartProps) => {
 
 		yaxis: {
 			min: 0,
+			max: highestCallCount,
+			tickAmount: Math.min(highestCallCount, 6),
+			decimalsInFloat: 0,
+			labels: {
+				formatter: (value: number) => String(Math.round(value)),
+			},
 		},
 
 		legend: {
@@ -191,6 +200,7 @@ const WeeklyChart = ({ graphData, theme }: WeeklyChartProps) => {
 			{
 				breakpoint: 480,
 				options: {
+					chart: { height: 260 },
 					plotOptions: { bar: { columnWidth: "38px" } },
 				},
 			},
@@ -198,13 +208,13 @@ const WeeklyChart = ({ graphData, theme }: WeeklyChartProps) => {
 	};
 
 	return (
-		<div className="flex mb-2  items-center justify-around flex-wrap w-full flex-1 mt-7  font-[Helvetica,Arial,sans-serif]!">
+		<div className="weekly-report-section font-[Helvetica,Arial,sans-serif]!">
 			<div
-				className={`p-2 max-h-80 max-w-180 h-full w-full  rounded-md ${theme === "dark" ? "border border-(--count-border)" : "border border-(--count-border) shadow-md"}`}>
-				{<Chart options={options} key={theme} series={series} type="bar" height="100%" width={"100%"} />}
+				className={`weekly-chart-card rounded-md ${theme === "dark" ? "border border-(--count-border)" : "border border-(--count-border) shadow-md"}`}>
+				<Chart options={options} key={theme} series={series} type="bar" height={300} width={"100%"} />
 			</div>
 
-			<div>
+			<div className="report-date-range-card">
 				<h3 className="text-[clamp(1.5rem,2vw,2rem)] mb-3 font-medium mt-10 flex flex-col gap-0 tracking-widest uppercase text-(--accent) text-center  font-[Roboto_Condensed]">
 					Date-wise Reports Overview
 				</h3>
@@ -214,7 +224,7 @@ const WeeklyChart = ({ graphData, theme }: WeeklyChartProps) => {
 
 				<div className="flex justify-center items-center mb-10 ">
 					<button
-						onClick={() => navigate("/form")}
+						onClick={() => navigate(reportPath)}
 						className="  bg-(--accent-bg,transparent)   hover:[background:var(--accent)] font-medium cursor-pointer hover:text-white hover:[box-shadow:0_0_10px_var(--accent)] [border:1px_solid_var(--accent)] text-(--accent) tracking-[0.08em] uppercase  text-[clamp(0.8rem,1.1vw,5rem)] p-[15px_30px] rounded-sm  ">
 						Select Date Range
 					</button>

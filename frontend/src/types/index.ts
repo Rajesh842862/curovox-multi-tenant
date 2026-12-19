@@ -24,6 +24,16 @@ export type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
 export type Theme = "dark" | "light";
 
+export interface AuthenticatedIdentity {
+	id: number;
+	name: string;
+	email: string;
+	role: "super_admin" | "user";
+	clientId: number | null;
+	clientCode: string | null;
+	resetPermission?: "allowed" | "blocked";
+}
+
 export interface ThemeContextValue {
 	theme: Theme;
 	setTheme: (theme: Theme) => void;
@@ -32,6 +42,7 @@ export interface ThemeContextValue {
 export interface ServerErrorMessage {
 	type: string;
 	message: string;
+	code?: string;
 	error?: string;
 }
 
@@ -84,6 +95,7 @@ export interface ReportResponse {
 	success: boolean;
 	data: ProcessedReport[];
 	counts: ReportCounts;
+	client?: { id: number; clientCode: string; clientName: string };
 }
 
 export interface GraphDataPoint {
@@ -98,13 +110,17 @@ export interface WeeklyReportResponse {
 	range: { fromDate: string; toDate: string };
 	graphData: GraphDataPoint[];
 	todayCounts: ReportCounts;
+	client?: { id: number; clientCode: string; clientName: string };
 }
 
 export interface AlertContextValue {
 	alerts: Alert[];
 	setAlerts: React.Dispatch<React.SetStateAction<Alert[]>>;
+	monitorClientId: number | null;
+	selectMonitorClient: (clientId: number | null) => void;
 	isUnlocked: boolean;
 	setIsUnlocked: React.Dispatch<React.SetStateAction<boolean>>;
+	isCheckingAudio: boolean;
 	connectionStatus: ConnectionStatus;
 	setConnectionStatus: React.Dispatch<React.SetStateAction<ConnectionStatus>>;
 	serverError: ServerError | null;

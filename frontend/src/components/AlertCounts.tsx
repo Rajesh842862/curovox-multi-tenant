@@ -5,7 +5,7 @@ import heartBeat from "../assets/wired-outline-1249-heart-beat-loop-cycle2.gif";
 import useTheme from "../context/Theme/useTheme";
 import useAlert from "../context/useAlert";
 
-const AlertCounts = () => {
+const AlertCounts = ({ className = "" }: { className?: string }) => {
 	const { excelData } = useAlert();
 	const counts = excelData?.counts;
 
@@ -22,7 +22,7 @@ const AlertCounts = () => {
 	const card = `today-count-card flex flex-col items-center justify-center w-48 h-48 gap-3 rounded-2xl shadow-md ${theme === "dark" && "bg-[var(--count-bg)] border border-[var(--count-border)]"} `;
 
 	return (
-		<div className="flex flex-wrap justify-center fade-animation gap-6 mt-10 text-center font-[Roboto_Condensed]">
+		<div className={`flex flex-wrap justify-center fade-animation gap-6 mt-10 text-center font-[Roboto_Condensed] ${className}`}>
 			<div className="flex flex-col  items-center gap-2">
 				<div id="card" className={` ${card} bg-(--pastel-success) `} onMouseMove={trackSpotlight}>
 					<PhoneCall className="text-(--count-success) mb-1" size={30} />

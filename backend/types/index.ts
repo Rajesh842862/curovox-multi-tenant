@@ -81,6 +81,7 @@ export interface WeeklyReportResponse {
 export interface ServerErrorPayload {
 	type: string;
 	message: string;
+	code?: string;
 	error?: string;
 }
 

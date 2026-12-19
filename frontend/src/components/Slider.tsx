@@ -5,7 +5,12 @@ import { Swiper, SwiperSlide } from "swiper/react";
 
 import { Autoplay, Navigation, Pagination } from "swiper/modules";
 
-const Slider = () => {
+interface SliderProps {
+	/** Fill the available monitor stage instead of the full viewport. */
+	fill?: boolean;
+}
+
+const Slider = ({ fill = false }: SliderProps) => {
   /* --------------------------------- Images --------------------------------- */
   const images = [
     {
@@ -51,7 +56,7 @@ const Slider = () => {
   ];
 
   return (
-    <div className="h-screen   overflow-hidden  flex justify-center items-center ">
+    <div className={`${fill ? "h-full min-h-0" : "h-screen"}   overflow-hidden  flex justify-center items-center `}>
       <Swiper
         spaceBetween={0}
         loop={true}

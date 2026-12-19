@@ -13,6 +13,7 @@ import {
 	type EdgeErrorClassification,
 	type TtsLogger,
 } from "./ttsErrors";
+import { errorContext } from "../config/errorContext";
 
 export interface AudioEngine {
 	readonly name: string;
@@ -255,7 +256,16 @@ export class AudioTtsService {
 				this.logger.warn(
 					`[tts] Edge attempt ${attempt}/${maxAttempts} failed ` +
 						`category=${lastFailure.category} retryable=${lastFailure.retryable} ` +
-						`status=${lastFailure.statusCode ?? "n/a"} reason=${lastFailure.reason}`
+						`status=${lastFailure.statusCode ?? "n/a"} reason=${lastFailure.reason}`,
+					{
+						event: "tts_edge_attempt_failed",
+						engine: "edge",
+						attempt,
+						maxAttempts,
+						category: lastFailure.category,
+						retryable: lastFailure.retryable,
+						...errorContext(error),
+					}
 				);
 
 				if (!lastFailure.retryable || attempt >= maxAttempts) break;
@@ -334,7 +344,12 @@ export class AudioTtsService {
 					? `${error.category}: ${error.message}`
 					: (error as Error).message || String(error);
 
-			this.logger.error(`[tts] Kokoro fallback failed ${context}: ${message}`);
+			this.logger.error(`[tts] Kokoro fallback failed ${context}: ${message}`, {
+				event: "tts_kokoro_fallback_failed",
+				engine: "kokoro",
+				category: error instanceof TtsEngineError ? error.category : "unknown",
+				...errorContext(error),
+			});
 
 			return { ok: false, failure: message };
 		}

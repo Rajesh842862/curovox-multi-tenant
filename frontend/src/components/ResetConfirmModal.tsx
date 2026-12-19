@@ -5,9 +5,19 @@ interface ResetConfirmModalProps {
 	isOpen: boolean;
 	onConfirm: () => void;
 	onCancel: () => void;
+	clientName?: string;
+	clientCode?: string;
+	activeAlertCount?: number;
 }
 
-const ResetConfirmModal = ({ isOpen, onConfirm, onCancel }: ResetConfirmModalProps) => {
+const ResetConfirmModal = ({
+	isOpen,
+	onConfirm,
+	onCancel,
+	clientName,
+	clientCode,
+	activeAlertCount,
+}: ResetConfirmModalProps) => {
 	const dialogRef = useRef<HTMLDialogElement>(null);
 
 	useEffect(() => {
@@ -59,8 +69,18 @@ const ResetConfirmModal = ({ isOpen, onConfirm, onCancel }: ResetConfirmModalPro
 				</div>
 
 				<p className="reset-modal-message">
-					Are you sure you want to reset this alert?
+					{clientName && clientCode
+						? "Are you sure you want to reset the active alerts for this selected client?"
+						: "Are you sure you want to reset this alert?"}
 				</p>
+				{clientName && clientCode && typeof activeAlertCount === "number" && (
+					<div className="reset-modal-scope">
+						<strong>{clientName}</strong>
+						<span>{clientCode}</span>
+						<span>{activeAlertCount} active alert{activeAlertCount === 1 ? "" : "s"}</span>
+						<small>Other tenants will not be affected.</small>
+					</div>
+				)}
 
 				<div className="reset-modal-actions">
 					<button className="reset-modal-btn reset-modal-btn-cancel" onClick={onCancel}>

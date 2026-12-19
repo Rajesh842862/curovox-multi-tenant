@@ -1,15 +1,17 @@
+import { logger } from "../config/logger";
+
 export type TtsEngineName = "edge" | "kokoro";
 
 export interface TtsLogger {
 	info(message: string): void;
-	warn(message: string): void;
-	error(message: string): void;
+	warn(message: string, fields?: Record<string, unknown>): void;
+	error(message: string, fields?: Record<string, unknown>): void;
 }
 
 export const defaultTtsLogger: TtsLogger = {
-	info: (message) => console.log(message),
-	warn: (message) => console.warn(message),
-	error: (message) => console.error(message),
+	info: (message) => logger.info({ event: "tts", message }, message),
+	warn: (message, fields) => logger.warn({ event: "tts", message, ...fields }, message),
+	error: (message, fields) => logger.error({ event: "tts", message, ...fields }, message),
 };
 
 export type TtsErrorCategory =

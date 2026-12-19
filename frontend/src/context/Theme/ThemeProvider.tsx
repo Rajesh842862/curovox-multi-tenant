@@ -12,6 +12,8 @@ const ThemeProvider = ({ children }: ThemeProviderProps) => {
 	});
 
 	const setTheme = (newTheme: Theme) => {
+		// Keep CSS variables in sync before Ant Design reads them during render.
+		document.documentElement.setAttribute("data-theme", newTheme);
 		setThemeState(newTheme);
 		localStorage.setItem("theme", newTheme);
 	};

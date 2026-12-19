@@ -6,7 +6,7 @@ export interface ShutdownStep {
 export interface GracefulShutdownLogger {
 	info(message: string): void;
 	warn(message: string): void;
-	error(message: string): void;
+	error(message: string, fields?: Record<string, unknown>): void;
 }
 
 export interface GracefulShutdownOptions {
@@ -31,7 +31,13 @@ async function runStep(step: ShutdownStep, timeoutMs: number, logger: GracefulSh
 				.then(step.run)
 				.then(() => true as const)
 				.catch((error: unknown) => {
-					logger.error(`[shutdown] ${step.name} failed: ${(error as Error).message}`);
+					const normalized = error instanceof Error ? error : new Error(String(error));
+					logger.error(`[shutdown] ${step.name} failed: ${normalized.message}`, {
+						event: "shutdown_step_failed",
+						operation: step.name,
+						err: normalized,
+						error: normalized.message,
+					});
 					return false as const;
 				}),
 			timeout,

@@ -1,11 +1,13 @@
 import express from "express";
 import http from "http";
+import { randomUUID } from "crypto";
 import { Server } from "socket.io";
 import cors from "cors";
-import { pool, callbackPool } from "./config/db";
-import weeklyReportRoutes from "./routes/weeklyReportRoute";
-import reportRoutes from "./routes/reportRoute";
-import demoRoutes from "./routes/demoRoute";
+import helmet from "helmet";
+import pinoHttp from "pino-http";
+import { pool, callbackPool, verifyDatabaseConnection } from "./config/db";
+import createWeeklyReportRouter from "./routes/weeklyReportRoute";
+import createReportRouter from "./routes/reportRoute";
 import generate, {
 	audioFileIsReady,
 	generateAudioFilename,
@@ -22,17 +24,137 @@ import { ttsConfig } from "./config/ttsConfig";
 import { publicDir } from "./config/paths";
 import { createGracefulShutdown } from "./service/gracefulShutdown";
 import { ActiveAlert, AlertData, NcbEspRow, ServerErrorPayload } from "./types";
+import { createAuthRouter } from "./routes/authRoute";
+import { MySqlAuthRepository } from "./auth/authRepository";
+import { MySqlSessionRepository } from "./session/sessionRepository";
+import { sessionEvents, authenticateSession } from "./session/sessionService";
+import { createDashboardRouter } from "./routes/dashboardRoute";
+import { MySqlDashboardRepository } from "./dashboard/dashboardRepository";
+import { disconnectClientSockets } from "./session/clientSocketRevocation";
+import { ClientRepository } from "./clients/clientRepository";
+import { createClientRouter } from "./routes/clientRoute";
+import { UserRepository } from "./users/userRepository";
+import { createUserRouter } from "./routes/userRoute";
+import { installPresenceNamespace } from "./session/presence";
+import { TenantMonitoringEngine } from "./service/tenantMonitoringEngine";
+import { installMonitoringNamespace } from "./session/monitoringNamespace";
+import { MonitoringSelectionStore } from "./session/monitoringSelection";
+import { createResetRouter } from "./routes/resetRoute";
+import { createAudioRouter } from "./routes/audioRoute";
+import { audioDir } from "./config/paths";
+import { MySqlUnknownEventsRepository } from "./unknownEvents/unknownEventsRepository";
+import { createUnknownEventsRouter } from "./routes/unknownEventsRoute";
+import { environment } from "./config/environment";
+import { logger } from "./config/logger";
+import { httpErrorHandler } from "./middleware/httpErrorHandler";
+import { DatabaseSchemaError, verifyDatabaseSchema } from "./config/db";
+import { errorContext } from "./config/errorContext";
 
 const app = express();
+const authRepository = new MySqlAuthRepository(pool);
+const sessionRepository = new MySqlSessionRepository(pool);
+const dashboardRepository = new MySqlDashboardRepository(pool);
+const monitoringSelections = new MonitoringSelectionStore();
+
+void verifyDatabaseConnection()
+	.then(() => logger.info({ event: "database_connected" }, "Database connection verified"))
+	.then(async () => {
+		await verifyDatabaseSchema();
+		logger.info({
+			event: "database_schema_verified",
+			requiredTables: 4,
+			missingTables: 0,
+			missingColumns: 0,
+		}, "Database schema verified");
+	})
+	.catch((error: unknown) => {
+		const context = errorContext(error);
+		if (error instanceof DatabaseSchemaError) {
+			logger.error({
+				...context,
+				event: "database_schema_error",
+				table: error.missingColumns[0]?.table ?? error.missingTables[0],
+				column: error.missingColumns[0]?.column,
+				missingTables: error.missingTables,
+				missingColumns: error.missingColumns,
+			}, "Database schema validation failed");
+			return;
+		}
+		logger.error({
+			...context,
+			event: "database_connection_failed",
+		}, "Database connection failed");
+	});
 
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL,
+    origin: environment.FRONTEND_URL,
+    credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
   })
 );
 
-app.use(express.json());
+app.use(helmet({
+	contentSecurityPolicy: {
+		directives: {
+			defaultSrc: ["'self'"],
+			baseUri: ["'self'"],
+			connectSrc: ["'self'", "ws:", "wss:"],
+			fontSrc: ["'self'", "data:"],
+			imgSrc: ["'self'", "data:", "blob:"],
+			mediaSrc: ["'self'"],
+			objectSrc: ["'none'"],
+			scriptSrc: ["'self'"],
+			styleSrc: ["'self'", "'unsafe-inline'"],
+			frameAncestors: ["'self'"],
+		},
+	},
+	crossOriginResourcePolicy: { policy: "cross-origin" },
+	strictTransportSecurity: environment.NODE_ENV === "production"
+		? { maxAge: 31536000, includeSubDomains: true }
+		: false,
+}));
+
+app.use(pinoHttp({
+	logger,
+	genReqId: (req, res) => {
+		const requestId = typeof req.headers["x-request-id"] === "string"
+			? req.headers["x-request-id"].slice(0, 128)
+			: randomUUID();
+		res.setHeader("X-Request-Id", requestId);
+		return requestId;
+	},
+	autoLogging: {
+		ignore: (req) =>
+			req.path.startsWith("/socket.io") ||
+			req.path.startsWith("/audio/"),
+	},
+	customLogLevel: (_req, res, error) => {
+		if (error || res.statusCode >= 500) return "error";
+		if (res.statusCode >= 400) return "warn";
+		return "info";
+	},
+	redact: [
+		"req.headers.cookie",
+		"req.headers.authorization",
+		"req.headers['x-csrf-token']",
+		"req.body",
+		"req.query.password",
+		"req.query.token",
+		"req.query.session",
+	],
+	serializers: {
+		req: (req) => ({
+			method: req.method,
+			url: typeof req.url === "string" ? req.url.split("?")[0] : "",
+			id: req.id,
+		}),
+		res: (res) => ({ statusCode: res.statusCode }),
+	},
+}));
+
+app.use(express.json({ limit: "100kb" }));
+app.use("/audio", createAudioRouter(sessionRepository, pool, monitoringSelections, audioDir));
 app.use(express.static(publicDir));
 
 app.get("/", (_req, res) => {
@@ -41,21 +163,56 @@ app.get("/", (_req, res) => {
 	});
 });
 
-app.use("/api/report", reportRoutes);
-app.use("/api", weeklyReportRoutes);
-app.use("/api/demo", demoRoutes);
+app.use("/api/report", createReportRouter(sessionRepository));
+app.use("/api/auth", createAuthRouter(authRepository, sessionRepository));
+app.use("/api", createWeeklyReportRouter(sessionRepository));
+app.use("/api/admin/dashboard", createDashboardRouter(dashboardRepository, sessionRepository));
+app.use("/api/admin/clients", createClientRouter(new ClientRepository(pool), sessionRepository));
 
 const server = http.createServer(app);
 
 const io = new Server(server, {
 	cors: {
-		origin: process.env.FRONTEND_URL,
+      origin: environment.FRONTEND_URL,
+		credentials: true,
 		methods: ["GET", "POST"],
 	},
 });
+const presence = installPresenceNamespace(io, sessionRepository, pool);
+app.use("/api/admin/users", createUserRouter(new UserRepository(pool, presence.onlineUserIds), sessionRepository));
+app.use("/api/admin/unknown-events", createUnknownEventsRouter(
+	new MySqlUnknownEventsRepository(pool),
+	sessionRepository
+));
 
-const POLL_INTERVAL_MS = 1000;
-const POLL_BATCH_SIZE = 500;
+io.use(async (socket, next) => {
+	try {
+		const cookieHeader = socket.handshake.headers.cookie ?? "";
+		const sessionCookie = cookieHeader
+			.split(";")
+			.map((part) => part.trim())
+			.find((part) => part.startsWith("curovox_session="))
+			?.split("=")
+			.slice(1)
+			.join("=");
+		const identity = await authenticateSession(
+			sessionRepository,
+			sessionCookie
+		);
+		if (!identity) {
+			next(new Error("Unauthorized"));
+			return;
+		}
+		// The previous namespace broadcasts global alert state. Do not allow
+		// either role to join it until tenant-scoped monitoring replaces it.
+		next(new Error("Tenant monitoring is unavailable until isolation is enabled."));
+	} catch {
+		next(new Error("Unauthorized"));
+	}
+});
+
+const POLL_INTERVAL_MS = environment.ALERT_POLL_INTERVAL_MS;
+const POLL_BATCH_SIZE = environment.ALERT_POLL_BATCH_SIZE;
 
 let activeAlerts: ActiveAlert[] = [];
 // Last event that was fully applied to activeAlerts. It is never moved to the
@@ -108,19 +265,19 @@ type AudioContext = Pick<AlertData, "room" | "callType" | "device_type" | "place
 const reportAudioFailure = (error: Error, alert?: AudioContext): void => {
 	const context = alert ? `room=${alert.room} callType=${alert.callType} device=${alert.device_type}: ` : "";
 
-	console.error("Audio generation failed:", `${context}${error.message}`);
+	logger.error({ event: "audio_generation_failed", context, err: error }, "Audio generation failed");
 
 	if (error.message === "getaddrinfo ENOTFOUND speech.platform.bing.com") {
 		sendErrorToFrontend({
 			type: "AUDIO_GENERATION_FAILED",
 			message: "Kindly check your internet , audio generate failed!",
-			error: error.message,
+			code: "AUDIO_GENERATION_FAILED",
 		});
 	} else {
 		sendErrorToFrontend({
 			type: "AUDIO_GENERATION_FAILED",
-			message: error.message,
-			error: error.message,
+			message: "Audio generation failed. Please try again.",
+			code: "AUDIO_GENERATION_FAILED",
 		});
 	}
 };
@@ -137,9 +294,7 @@ const audioQueue = new AudioTaskQueue({
 const reportAudioDrop = (key: string, alert?: AudioContext): void => {
 	const context = alert ? `room=${alert.room} callType=${alert.callType} device=${alert.device_type}: ` : "";
 
-	console.error(
-		`Audio queue full; audio skipped for ${context}${key}. The alert remains active.`
-	);
+	logger.warn({ event: "audio_queue_full", context, key }, "Audio queue full; alert remains active");
 
 	sendErrorToFrontend({
 		type: "AUDIO_QUEUE_FULL",
@@ -169,7 +324,7 @@ const enqueueAudioForAlert = (alert: AudioContext): void => {
 		const activeAlert = findActiveAlertByAudioKey(key);
 
 		if (!activeAlert) {
-			console.log(`Skipping TTS; alert is no longer active: ${key}`);
+			logger.debug({ event: "tts_skipped_inactive_alert", key }, "Skipping TTS for inactive alert");
 			return;
 		}
 
@@ -218,7 +373,7 @@ const recoverAudioForActiveAlerts = (): void => {
 	}
 
 	if (alerts.length > 0) {
-		console.log(`Audio recovery scheduled for ${alerts.length} active alert(s)`);
+		logger.info({ event: "audio_recovery_scheduled", count: alerts.length }, "Audio recovery scheduled");
 	}
 };
 
@@ -227,9 +382,13 @@ const processEvent = async (row: NcbEspRow): Promise<void> => {
 	// different sno. Ignore those exact duplicates so they cannot replay the
 	// announcement. A repeated call with a new event time still gets through.
 	if (!isEndCallType(row.callType) && isDuplicateActiveAlert(activeAlerts, row)) {
-		console.log(
-			`Ignoring duplicate active alert room=${row.room} device=${row.device_type} call=${row.callType} sno=${row.sno}`
-		);
+		logger.debug({
+			event: "duplicate_active_alert_ignored",
+			room: row.room,
+			device: row.device_type,
+			callType: row.callType,
+			sno: row.sno,
+		}, "Duplicate active alert ignored");
 		// Do not re-announce, but still give a retry a chance to repair a
 		// missing/invalid MP3. The queue coalesces this with any in-flight job,
 		// and the task returns immediately when a valid file already exists.
@@ -311,9 +470,12 @@ const restoreStateFromHistory = async (): Promise<void> => {
 	// invariant explicit: the cursor never moves without a processed row.
 	lastProcessedSno = cursor;
 
-	console.log(
-		`Restored ${activeAlerts.length} active alert(s). lastSno: ${lastProcessedSno} (highWaterMark: ${highWaterMark})`
-	);
+	logger.info({
+		event: "alert_history_restored",
+		activeAlertCount: activeAlerts.length,
+		lastProcessedSno,
+		highWaterMark,
+	}, "Alert history restored");
 };
 
 // Reads pending events in ascending sno order. The cursor is advanced one row
@@ -352,7 +514,7 @@ const checkNewEntry = (): void => {
 		.catch((error) => {
 			const err = error as Error;
 
-			console.error("Check Entry Error:", err.message);
+			logger.error({ event: "alert_poll_failed", err }, "Alert poll failed");
 
 			sendErrorToFrontend({
 				type: "SERVER_ERROR",
@@ -383,7 +545,7 @@ const startPoller = async (): Promise<void> => {
 		} catch (error) {
 			const err = error as Error;
 
-			console.error("Initialization Error:", err.message);
+			logger.error({ event: "alert_initialization_failed", err }, "Alert initialization failed");
 
 			sendErrorToFrontend({
 				type: "DB_CONNECTION_ERROR",
@@ -413,83 +575,189 @@ const startPoller = async (): Promise<void> => {
 
 	if (ttsConfig.kokoro.enabled && ttsConfig.kokoro.prewarm) {
 		void warmKokoro().catch((error) => {
-			console.error("Kokoro prewarm failed:", (error as Error).message);
+			logger.warn({ event: "kokoro_prewarm_failed", err: error }, "Kokoro prewarm failed");
 		});
 	}
 
-	console.log("Polling started");
+	logger.info({ event: "alert_polling_started", intervalMs: POLL_INTERVAL_MS }, "Alert polling started");
 };
 
-void startPoller();
+// The legacy global namespace remains blocked; monitoring and audio are
+// delivered only through the authenticated tenant boundaries.
+const tenantEngine = new TenantMonitoringEngine(pool, POLL_BATCH_SIZE);
+const monitoring = installMonitoringNamespace(io, sessionRepository, pool, tenantEngine, monitoringSelections);
 
-app.post("/api/reset-alerts", async (_req, res) => {
-	try {
-		const resetCount = await runExclusive(async () => {
-			const alertsToReset = [...activeAlerts];
+// Audio work is keyed per client so two tenants that share a room/device label
+// cannot consume each other's audio-ready notification.
+const findTenantActiveAlertByAudioKey = (clientId: number, key: string) =>
+	tenantEngine.snapshot(clientId).find((alert) => audioKeyForAlert(alert) === key);
 
-			if (alertsToReset.length === 0) return 0;
+const enqueueTenantAudio = (clientId: number, alert: AudioContext): void => {
+	if (isEndCallType(alert.callType)) return;
+	const key = audioKeyForAlert(alert);
+	const queueKey = `${clientId}:${key}`;
+	if (audioQueue.has(queueKey)) return;
 
-			for (const alert of alertsToReset) {
-				await pool.execute(
-					`INSERT INTO ncb_esp
-					 (room, floor, callType, device_type, card_number, location, tower, placeType, attended, date, time, emp_no, name, designation)
-					 VALUES (?, ?, 'reset', ?, ?, ?, ?, ?, ?, CURDATE(), CURTIME(), ?, ?, ?)`,
-					[
-						alert.room,
-						alert.floor,
-						alert.device_type,
-						alert.card_number,
-						alert.location,
-						alert.tower,
-						alert.placeType,
-						alert.attended,
-						alert.emp_no,
-						alert.name,
-						alert.designation,
-					]
-				);
-			}
-
-			// The inserted reset rows stay in the event stream and are consumed
-			// by the poller in sno order. The cursor is intentionally untouched.
-			activeAlerts = [];
-
-			io.emit("reset-alerts");
-
-			return alertsToReset.length;
-		});
-
-		if (resetCount > 0) {
-			console.log(`Reset ${resetCount} alert(s)`);
+	const result = audioQueue.enqueue(queueKey, async () => {
+		const activeAlert = findTenantActiveAlertByAudioKey(clientId, key);
+		if (!activeAlert) return;
+		const ready = await audioFileIsReady(
+			activeAlert.room, activeAlert.device_type, activeAlert.callType, activeAlert.placeType
+		);
+		if (ready) return;
+		try {
+			await generate(activeAlert.room, activeAlert.callType, activeAlert.device_type, activeAlert.placeType);
+			const stillActive = findTenantActiveAlertByAudioKey(clientId, key);
+			if (stillActive) monitoring.notifyAudioReady(clientId, stillActive);
+		} catch (error) {
+			reportAudioFailure(error as Error, activeAlert);
 		}
+	});
 
-		res.json({ success: true, resetCount });
-	} catch (error) {
-		const err = error as Error;
-		console.error("Reset Alerts Error:", err.message);
+	if (result === "full") reportAudioDrop(queueKey, alert);
+};
 
-		res.status(500).json({ success: false, message: "Failed to reset alerts" });
+const recoverTenantAudio = (clientId?: number): void => {
+	const clientIds = clientId === undefined ? tenantEngine.activeClientIds() : [clientId];
+	for (const id of clientIds) {
+		for (const alert of tenantEngine.snapshot(id)) enqueueTenantAudio(id, alert);
 	}
+};
+
+tenantEngine.subscribe((clientId, event) => {
+	enqueueTenantAudio(clientId, event);
 });
 
-io.on("connection", (socket) => {
-	console.log("Client Connected:", socket.id);
+const startTenantPolling = async (): Promise<void> => {
+	while (!shuttingDown) {
+		try {
+			await tenantEngine.initialize();
+			break;
+		} catch (error) {
+			logger.error({
+				...errorContext(error),
+				event: "tenant_monitoring_initialization_failed",
+				operation: "tenant_monitoring_initialize",
+			}, "Tenant monitoring initialization failed; retrying");
+			await new Promise<void>((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+		}
+	}
+	if (shuttingDown) return;
+	recoverTenantAudio();
+	const poll = () => {
+		if (isChecking || shuttingDown) return;
+		isChecking = true;
+		void tenantEngine.poll().catch((error) => {
+			logger.error({
+				...errorContext(error),
+				event: "tenant_monitoring_poll_failed",
+				operation: "tenant_monitoring_poll",
+			}, "Tenant monitoring poll failed; cursor will be retried");
+		}).finally(() => { isChecking = false; });
+	};
+	pollerTimer = setInterval(poll, POLL_INTERVAL_MS);
+	poll();
+};
+void startTenantPolling();
 
-	socket.emit("existing-alerts", getSortedActiveAlerts());
+app.use("/api/reset-alerts", createResetRouter(
+	sessionRepository, pool, tenantEngine, monitoringSelections, monitoring.notifyReset
+));
+app.use(httpErrorHandler);
+
+io.on("connection", (socket) => {
+	logger.info({ event: "socket_connected", socketId: socket.id }, "Socket connected");
+
+	// Recheck after registration so deactivation during the handshake cannot
+	// create a socket that missed the revocation notification.
+	const cookie = socket.handshake.headers.cookie?.split(";")
+		.map((part) => part.trim()).find((part) => part.startsWith("curovox_session="))
+		?.slice("curovox_session=".length);
+	void authenticateSession(sessionRepository, cookie).then((identity) => {
+		if (!identity) {
+			socket.emit("session-ended", { reason: "client_inactive" });
+			socket.disconnect(true);
+			return;
+		}
+		if (socket.connected) socket.emit("existing-alerts", getSortedActiveAlerts());
+	}).catch((error) => {
+		logger.error({
+			...errorContext(error),
+			event: "socket_session_validation_failed",
+			operation: "socket_connection_validation",
+			socketId: socket.id,
+		}, "Socket session validation failed; disconnecting socket");
+		socket.disconnect(true);
+	});
 
 	socket.on("disconnect", () => {
-		console.log("Client Disconnected:", socket.id);
+		logger.info({ event: "socket_disconnected", socketId: socket.id }, "Socket disconnected");
 	});
 });
 
-process.on("unhandledRejection", (err) => {
-	console.error("Unhandled Rejection:", err);
+sessionEvents.on("client-revoked", (clientId: number) => {
+	disconnectClientSockets(io, clientId);
+	void tenantEngine.deactivate(clientId).catch((error) =>
+		logger.error({ event: "tenant_state_invalidation_failed", clientId, err: error }, "Tenant state invalidation failed")
+	);
+});
+sessionEvents.on("client-activated", (clientId: number) => {
+	void tenantEngine.reactivate(clientId)
+		.then((restored) => { if (restored) recoverTenantAudio(clientId); })
+		.catch((error) =>
+			logger.error({ event: "tenant_state_recovery_failed", clientId, err: error }, "Tenant state recovery failed")
+		);
 });
 
-const SHUTDOWN_TIMEOUT_MS = Math.max(
-	1000,
-	Number(process.env.SHUTDOWN_TIMEOUT_MS) || 15000
-);
+sessionEvents.on("user-revoked", (userId: number, reason = "force_logout") => {
+	for (const socket of io.sockets.sockets.values()) {
+		if (socket.data.identity?.id === userId) {
+			socket.emit("session-ended", { reason });
+			socket.disconnect(true);
+		}
+	}
+});
+
+sessionEvents.on("session-revoked", (sessionId: string) => {
+	for (const socket of io.sockets.sockets.values()) {
+		if (socket.data.sessionId === sessionId) {
+			socket.emit("session-ended", { reason: "manual_logout" });
+			socket.disconnect(true);
+		}
+	}
+});
+
+const sessionValidationTimer = setInterval(() => {
+	for (const socket of io.sockets.sockets.values()) {
+		const sessionCookie = socket.handshake.headers.cookie
+			?.split(";")
+			.map((part) => part.trim())
+			.find((part) => part.startsWith("curovox_session="))
+			?.split("=")
+			.slice(1)
+			.join("=");
+		void authenticateSession(sessionRepository, sessionCookie).then((identity) => {
+			if (!identity) {
+				socket.emit("session-ended", { reason: "session_expired" });
+				socket.disconnect(true);
+			}
+		}).catch((error) => {
+			logger.error({
+				...errorContext(error),
+				event: "socket_session_revalidation_failed",
+				operation: "socket_session_revalidation",
+				socketId: socket.id,
+			}, "Socket session revalidation failed; disconnecting socket");
+			socket.disconnect(true);
+		});
+	}
+}, environment.SESSION_VALIDATION_INTERVAL_MS);
+
+process.on("unhandledRejection", (err) => {
+	logger.error({ event: "unhandled_rejection", err }, "Unhandled promise rejection");
+});
+
+const SHUTDOWN_TIMEOUT_MS = environment.SHUTDOWN_TIMEOUT_MS;
 
 const closeCallbackPool = (): Promise<void> =>
 	new Promise((resolve) => {
@@ -514,6 +782,7 @@ const shutdown = createGracefulShutdown({
 				shuttingDown = true;
 
 				if (pollerTimer) clearInterval(pollerTimer);
+				clearInterval(sessionValidationTimer);
 
 				pollerTimer = undefined;
 			},
@@ -522,6 +791,7 @@ const shutdown = createGracefulShutdown({
 			name: "in-flight alert operation",
 			run: async () => {
 				await operationQueue;
+				await tenantEngine.waitForIdle();
 			},
 		},
 		{
@@ -530,6 +800,7 @@ const shutdown = createGracefulShutdown({
 				await audioQueue.waitForIdle();
 			},
 		},
+		{ name: "monitoring and presence listeners", run: () => { monitoring.dispose(); presence.dispose(); } },
 		{ name: "HTTP and Socket.IO", run: closeHttpServer },
 		{
 			name: "database pools",
@@ -539,7 +810,7 @@ const shutdown = createGracefulShutdown({
 		},
 	],
 	onComplete: (exitCode) => {
-		console.log(`[shutdown] Exiting with code ${exitCode}`);
+		logger.info({ event: "shutdown_complete", exitCode }, "Shutdown complete");
 		process.exit(exitCode);
 	},
 });
@@ -553,12 +824,12 @@ process.once("SIGTERM", () => {
 });
 
 process.once("uncaughtException", (err) => {
-	console.error("Uncaught Exception:", err);
+	logger.fatal({ event: "uncaught_exception", err }, "Uncaught exception");
 	void shutdown("uncaughtException", 1);
 });
 
-const PORT = process.env.PORT || 5000;
+const PORT = environment.PORT;
 
 server.listen(PORT, () => {
-	console.log(`Server running on port ${PORT}`);
+	logger.info({ event: "server_started", port: PORT }, "Server started");
 });

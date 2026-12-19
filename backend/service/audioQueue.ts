@@ -1,3 +1,5 @@
+import { logger } from "../config/logger";
+
 type AudioTask = {
 	key: string;
 	run: () => Promise<void>;
@@ -72,7 +74,7 @@ export class AudioTaskQueue {
 		if (this.queue.length >= this.maxQueueSize) {
 			const stats = this.stats;
 
-			console.error(`Audio queue is full; dropping task for ${key}`, stats);
+			logger.warn({ event: "audio_queue_task_dropped", key, stats }, "Audio queue is full; dropping task");
 			this.onDrop?.(key, "queue-full", stats);
 
 			return "full";
@@ -106,15 +108,12 @@ export class AudioTaskQueue {
 				.catch((error) => {
 					const err = error as Error;
 
-					console.error(`Audio task failed (${task.key}):`, err.message);
+					logger.error({ event: "audio_task_failed", key: task.key, err }, "Audio task failed");
 
 					try {
 						this.onError?.(err, task.key);
 					} catch (callbackError) {
-						console.error(
-							"Audio queue onError callback failed:",
-							(callbackError as Error).message
-						);
+						logger.error({ event: "audio_queue_error_callback_failed", err: callbackError }, "Audio queue error callback failed");
 					}
 				})
 				.finally(() => {

@@ -269,6 +269,19 @@ html::-webkit-scrollbar-thumb:hover {
   scrollbar-width: thin;
 }
 
+/* The monitor stage is layout-transparent for the original Client User view.
+   Only the Super Admin embedded monitor turns it into a filling flex column. */
+.monitor-stage {
+  display: contents;
+}
+
+.monitor-embedded .monitor-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 /* ============================================================
    UTILITY
    ============================================================ */
@@ -734,12 +747,34 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 .disconnected-sub {
-  font-size: clamp(0.6rem, 1.5vw, 0.75rem);
-  letter-spacing: 0.18em;
-  color: var(--disc-secondary);
+	font-size: clamp(0.6rem, 1.5vw, 0.75rem);
+	letter-spacing: 0.18em;
+	color: var(--disc-secondary);
   text-align: center;
   line-height: 2.2;
-  text-transform: uppercase;
+	text-transform: uppercase;
+}
+
+/* Report failures reuse the disconnected visual language without changing the
+   original connection-loss surface. */
+.report-error-screen {
+	width: auto;
+	min-width: 0;
+	align-self: stretch;
+	padding-inline: clamp(16px, 5vw, 48px);
+	text-align: center;
+}
+
+.report-error-screen .disconnected-title {
+	max-width: 100%;
+	text-align: center;
+	text-wrap: balance;
+	overflow-wrap: anywhere;
+}
+
+.report-error-screen .disconnected-sub {
+	color: color-mix(in srgb, var(--disc-secondary) 78%, var(--text) 22%);
+	text-shadow: 0 0 8px color-mix(in srgb, var(--disc-secondary) 35%, transparent);
 }
 
 @keyframes dc-flicker {
@@ -829,6 +864,7 @@ html::-webkit-scrollbar-thumb:hover {
    ============================================================ */
 .alerts-grid {
   flex: 1;
+  min-height: 0;
   gap: 10px;
   scrollbar-width: none;
 }
@@ -1080,6 +1116,51 @@ html::-webkit-scrollbar-thumb:hover {
   font-weight: bolder;
 }
 
+/* Super Admin variant: same visual language, confined to the Live Monitor
+   content area so the management NavBar, sidebar and selector stay visible.
+   Only positioning/containment and proportional fit change here; the original
+   Code Blue typography, imagery, animation and ordering are preserved. */
+.bluecode-screen--content {
+  position: relative;
+  inset: auto;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+  container-type: size;
+  gap: clamp(4px, 1.5cqh, 16px);
+  padding: clamp(12px, 2.4vw, 28px);
+  /* Keep the original bottom-centred RESET CODE BLUE button clear of the
+     location text when the content area is shorter than the full viewport. */
+  padding-bottom: clamp(56px, 12cqh, 96px);
+}
+
+.bluecode-screen--content > img:first-of-type {
+  width: clamp(40px, 10cqh, 96px);
+  height: auto;
+}
+
+.bluecode-screen--content > img.w-25,
+.bluecode-screen--content > img.w-27 {
+  width: clamp(40px, 12cqh, 100px);
+  height: auto;
+}
+
+.bluecode-screen--content .bluecode-title {
+  font-size: clamp(0.85rem, 5cqh, 1.6rem);
+}
+
+.bluecode-screen--content .bluecode-room {
+  font-size: clamp(2.25rem, 20cqh, 7rem);
+}
+
+.bluecode-screen--content .bluecode-location {
+  font-size: clamp(1rem, 6cqh, 2.2rem);
+}
+
 .bluecode-room {
   font-size: clamp(4rem, 15vw, 10rem);
   line-height: 1;
@@ -1229,6 +1310,18 @@ html::-webkit-scrollbar-thumb:hover {
   margin: 0 0 22px;
   line-height: 1.5;
 }
+
+.reset-modal-scope {
+  display: grid;
+  gap: 4px;
+  margin: -8px 0 22px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--count-reset);
+  background: color-mix(in srgb, var(--count-reset) 8%, transparent);
+  color: var(--text);
+}
+.reset-modal-scope span,
+.reset-modal-scope small { color: var(--text-muted, var(--text)); }
 
 .reset-modal-actions {
   display: flex;

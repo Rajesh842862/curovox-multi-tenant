@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import useTheme from "../context/Theme/useTheme";
-import useAlert from "../context/useAlert";
 import "../index.css";
 import NavBar from "./NavBar";
 import TodayCounts from "./TodayCounts";
 import WeeklyChart from "./WeeklyChart";
+import AudioLockedState from "./AudioLockedState";
 import { WeeklyReportResponse } from "../types";
+import { frontendEnvironment } from "../config/environment";
+import { readResponseError, requestErrorMessage } from "../api/errorResponse";
 
 const DashBoard = () => {
-	const { isUnlocked, enableAudio, alerts } = useAlert();
 	const [graphData, setGraphData] = useState<WeeklyReportResponse>({} as WeeklyReportResponse);
 	const [data, setData] = useState<WeeklyReportResponse>({} as WeeklyReportResponse);
 	const [loading, setLoading] = useState(false);
@@ -17,28 +17,16 @@ const DashBoard = () => {
 
 	const { theme } = useTheme();
 
-	const codeBlue = alerts.filter((a) => a.callType?.toLowerCase() === "code blue").sort((a, b) => (b.order ?? 0) - (a.order ?? 0))[0];
-
-	const navigate = useNavigate();
-
-	useEffect(() => {
-		if (codeBlue) {
-			navigate("/");
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [codeBlue]);
-
 	useEffect(() => {
 		const fetchData = async () => {
-			const BASE_URL = import.meta.env.VITE_SERVER_APP_URL || "";
+			const BASE_URL = frontendEnvironment.serverAppUrl;
 
 			try {
 				setLoading(true);
 				const res = await fetch(`${BASE_URL}/api/weekly/report`);
 
 				if (!res.ok) {
-					const errData = await res.json();
-					throw new Error(errData.message);
+					throw await readResponseError(res, "Unable to load the dashboard report.");
 				}
 
 				const data: WeeklyReportResponse = await res?.json();
@@ -47,7 +35,7 @@ const DashBoard = () => {
 				setData(data);
 			} catch (error) {
 				console.error("API Error:", error);
-				setFormError(`Failed to Fetch Data`);
+				setFormError(requestErrorMessage(error, "Unable to load the dashboard report."));
 			} finally {
 				setLoading(false);
 			}
@@ -57,21 +45,10 @@ const DashBoard = () => {
 	}, []);
 
 	return (
-		<div className="app-root h-screen  items-center overflow-x-hidden  scroll-smooth ">
+		<div className="app-root client-dashboard h-screen items-center overflow-x-hidden scroll-smooth">
 			<NavBar />
-			{!isUnlocked ? (
-				<div className="idle-container overflow-hidden  fade-animation">
-					<div className="idle-text">
-						AUDIO LOCKED
-						<br />
-						CLICK TO ENABLE ALERT
-					</div>
-
-					<button className="enable-btn" onClick={enableAudio}>
-						ENABLE AUDIO
-					</button>
-				</div>
-			) : formError ? (
+			<AudioLockedState>
+				{formError ? (
 				<div className="flex justify-center items-center flex-1">
 					<p className="text-center fade-animation text-xl text-[clamp(14px,3vw,2rem)] uppercase animate-pulse text-red-500">
 						<span className="  relative -top-0.5"></span> {formError}
@@ -90,12 +67,13 @@ const DashBoard = () => {
 						<h3 className="text-[clamp(1.5rem,2vw,2rem)] font-medium flex fade-animation flex-col  tracking-widest uppercase text-(--accent) text-center mb-2  font-[Roboto_Condensed]">
 							Today's Call Summary
 						</h3>
-						<TodayCounts data={data} />
+						<TodayCounts data={data} className="client-reporting-count-grid" />
 					</div>
 
 					<WeeklyChart graphData={graphData} theme={theme} />
 				</div>
-			)}
+				)}
+			</AudioLockedState>
 		</div>
 	);
 };
