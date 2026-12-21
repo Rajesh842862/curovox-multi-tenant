@@ -116,8 +116,14 @@ CREATE TABLE IF NOT EXISTS `user_sessions` (
 -- ============================================================================
 -- 4. NCB_ESP LIVE EVENT TABLE
 -- ============================================================================
--- The application polls this table in ascending sno order. Event pairing uses
--- the same room/device_type source, and tenant authorization uses client_code.
+-- The application treats this as a live event table, polls it in ascending sno
+-- order, and preserves its ingestion-compatible 17-column shape. Tenant
+-- authorization is applied server-side through the authenticated client scope.
+-- Event identity/pairing uses room, floor, tower, location, placeType, and
+-- case-insensitive device_type. Start events (calling, emergency, code blue)
+-- remain active until a matching cancel, acknowledged, or reset end event is
+-- processed. `client_code` is retained for tenant classification and unknown-
+-- event investigation; it is never trusted from the browser.
 
 CREATE TABLE IF NOT EXISTS `ncb_esp` (
   `sno` INT NOT NULL AUTO_INCREMENT,

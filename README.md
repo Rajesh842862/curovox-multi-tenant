@@ -4,6 +4,8 @@ Curovox MultiTenant is a local portfolio and learning project that extends the C
 
 This project is intended for local development, demonstration, and portfolio use. It is **not** intended for hospital, clinic, or real clinical deployment.
 
+The current release branch is `multi-tenant`. The application is a two-package repository: install and run the backend and frontend independently.
+
 ## Repository structure
 
 ```text
@@ -14,6 +16,15 @@ AGENTS.md                Repository and OpenCode working rules
 ```
 
 This is a two-package application. There is no root package manager task runner.
+
+## Fresh clone setup
+
+```powershell
+git clone --branch multi-tenant <repository-url> "Curovox MultiTenant"
+cd "Curovox MultiTenant"
+```
+
+There is no root `package.json`; do not run `npm install` from the repository root.
 
 ## Prerequisites
 
@@ -58,6 +69,10 @@ Keep `backend/.env`, `frontend/.env`, and other environment files out of source 
 
 The frontend template contains the Vite server URL, Socket.IO path, application base path, development proxy settings, refresh interval, and session-warning configuration.
 
+Run the environment-copy commands from the repository root (`Curovox
+MultiTenant`). Run all subsequent npm commands from the package directory named
+in the command block.
+
 ## Database setup
 
 The verified local database contains exactly four application tables and 44 columns:
@@ -69,9 +84,7 @@ The verified local database contains exactly four application tables and 44 colu
 | `user_sessions` | 8 |
 | `ncb_esp` | 17 |
 
-Use `docs/DATABASE_SETUP.sql` when creating the complete database structure on a new local installation. Review it before execution and use a backup before changing an existing database.
-
-`backend/database/schema.sql` creates the three multi-tenant tables and assumes the existing live `ncb_esp` table is already present. `ncb_esp` is a live event table; preserve its schema, data, ingestion compatibility, polling order, and event pairing.
+Use `docs/DATABASE_SETUP.sql` when creating the complete database structure on a new local installation. Review it before execution and use a backup before changing an existing database. `backend/database/schema.sql` is the executable three-table schema for `clients`, `users`, and `user_sessions`; it assumes the preserved `ncb_esp` table already exists. Do not run either script against a production database.
 
 No sample data is created automatically by the setup script.
 
@@ -87,6 +100,9 @@ npm run super-admin
 The CLI validates the input and stores only a bcrypt password hash. Do not insert plaintext passwords or copied password hashes manually.
 
 ## Development startup
+
+Run the following commands from the repository root in two separate terminals;
+each terminal changes into the package directory before starting its service.
 
 Run the backend and frontend in separate terminals:
 
@@ -111,6 +127,9 @@ The Vite development proxy forwards API, audio, and Socket.IO requests to the ba
 
 ## Production build and startup
 
+Run the frontend build from `frontend/`, then the backend build and startup from
+`backend/`:
+
 ```powershell
 cd frontend
 npm run build
@@ -122,7 +141,13 @@ npm start
 
 The production frontend base path is configured through `VITE_APP_BASE_PATH`; the documented deployment default is `/curovox/`.
 
-## Verification commands
+## Current dependency and test baseline
+
+The frontend uses React 19, Vite 7, TypeScript 5.7, React Router 7, Ant Design 6, TanStack Query 5, Socket.IO Client 4, Swiper 12, ApexCharts 5, Tailwind CSS 4, Axios, PapaParse, Sonner, and Lucide React. The backend uses Express 5, Socket.IO 4, MariaDB `mysql2`, Zod, bcryptjs, Helmet, Express Rate Limit, Pino/Pino HTTP, node-cron, Edge TTS, Kokoro, and the approved TypeScript tooling. Exact declared versions and lockfile resolutions are authoritative in `frontend/package.json`, `frontend/package-lock.json`, `backend/package.json`, and `backend/package-lock.json`.
+
+`@playwright/test` is intentionally not a current dependency. Browser verification uses the OpenCode Playwright MCP and Chrome DevTools MCP, not a repository Playwright test runner. The frontend has no automated test package.
+
+The backend contains **29 permanent Vitest regression tests** across the current `backend/tests/` files. The test command is:
 
 Frontend:
 
@@ -142,7 +167,17 @@ npm run build
 npm test
 ```
 
-The backend package contains a test script, but the current repository snapshot does not contain automated `*.test.*` or `*.spec.*` files. `npm test` therefore reports that no test files were found. This is an accepted project limitation and must not be represented as a passing automated test suite.
+`npm test` is the backend manifest script for the 29 source-defined regression
+tests. This documentation records the source inventory, not a new execution
+result; run it from `backend/` in a permitted verification phase before treating
+a new checkout as passing.
+
+The documented package scripts match the current manifests:
+
+| Package | Scripts |
+|---|---|
+| `frontend/` | `dev`, `build`, `lint`, `preview` |
+| `backend/` | `dev`, `build`, `typecheck`, `test`, `start`, `super-admin` |
 
 ## Security and Git exclusions
 
@@ -169,11 +204,13 @@ Required static frontend audio and image assets remain source-controlled candida
 
 ## Known limitations
 
-- The current repository snapshot has no automated test files.
+- There is no frontend automated test suite; browser verification is performed through Playwright MCP and Chrome DevTools MCP.
+- The current Presence-after-backend-restart investigation did not reproduce the original failure. The suspected namespace/readiness race remains unconfirmed, and no Presence fix was implemented.
 - Frontend lint retains the existing TanStack Virtual React Compiler warning.
 - The frontend build retains the existing large-chunk warning.
+- Existing dependency audit findings remain unresolved and require a separate package/security decision.
 - Some Client Login slider images are externally hosted and may fall back when the local browser environment blocks those hosts.
-- Some historical documentation entries preserve their original phase checkpoint wording; the current source and the release-readiness sections should be treated as the current reference.
+- Historical implementation and verification records in `docs/IMPLEMENTATION_PLAN.md` are evidence records, not permission to start a pending phase.
 
 ## Release branch policy
 

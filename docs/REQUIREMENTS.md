@@ -4,12 +4,12 @@
 
 This is the user's personal local learning, development, demonstration, and portfolio project, not a clinical monitoring system or an intended hospital deployment. No clinical handover or hospital operational approval workflow is required. Preserve the approved authentication, authorization, tenant isolation, data integrity, and other technical requirements.
 
-**Status:** Approved requirements; implementation verified and approved through Phase 12  
+**Status:** Approved requirements; current implementation status and pending phase boundaries are tracked in `docs/IMPLEMENTATION_PLAN.md`. The original 12 implementation phases are historical records; Improvement Phase 06 remains pending and unauthorized.
 **Captured:** 2026-12-04  
 **Latest verification:** 2026-12-12; separate `/login` and `/super-admin` routes verified without changing the backend authentication boundary.
 **Current application reference:** `docs/PROJECT_CONTEXT.md`
 
-This document records the confirmed redesign requirements. It does not claim that any requirement is implemented. Existing Curovox behavior remains the compatibility baseline unless a requirement below explicitly authorizes a change.
+This document records the confirmed redesign requirements. It preserves the approved target behavior; implementation and verification claims belong in `docs/IMPLEMENTATION_PLAN.md`. Existing Curovox behavior remains the compatibility baseline unless a requirement below explicitly authorizes a change.
 
 ## Permanent user approval and decision rules
 
@@ -163,7 +163,13 @@ Preserve existing data, indexes, event ingestion compatibility, and human-readab
 
 No packages are to be installed during requirements/planning.
 
-### Proposed new packages — 19 total
+### Approved package decisions
+
+The current manifests contain the approved runtime, security, management, and
+backend regression packages. Do not install packages during documentation work.
+The current frontend intentionally does **not** contain `@playwright/test`;
+browser verification uses the OpenCode Playwright MCP and Chrome DevTools MCP.
+Exact current versions are authoritative in both package manifests and lockfiles.
 
 Frontend, 4:
 
@@ -184,9 +190,8 @@ Backend, 9:
 - `node-cron`
 - `@inquirer/prompts`
 
-Development/testing, 6:
+Development/testing:
 
-- `@playwright/test`
 - `vitest`
 - `supertest`
 - `@types/supertest`
@@ -312,9 +317,11 @@ Super Admin can revoke all active sessions for a selected user. Force Logout mus
 
 Session expiry and administrative logout must stop unauthorized access and present the approved explicit session-ended message. No clinical handover procedure is required for this local portfolio project.
 
-## 9. Demo Mode Removal — Confirmed
+## 9. Demo Mode Removal — Implemented and Confirmed
 
-Demo Mode is excluded from the redesigned application and must be removed during implementation. This is a confirmed removal requirement, not a request to redesign or retain a tenant-aware demo feature.
+Demo Mode has been removed from the current application source and must remain
+absent. This is a confirmed removal requirement, not a request to redesign or
+retain a tenant-aware demo feature.
 
 Future removal must cover:
 
@@ -359,7 +366,12 @@ Super Admin can create/edit/view client users, filter by client, activate/deacti
 
 ## 11. Multi-tenant Live Monitor
 
-### Approved Phase 08 monitoring and audio decisions
+### Historical Phase 08 monitoring and audio baseline
+
+The following original Phase 08 bullets preserve the historical Live Monitor-only
+audio decision. They are superseded by the approved monitoring-continuity
+correction below and must not be read as permission to remove continuity from
+Client User report surfaces.
 
 - Super Admin monitors one explicitly selected active client at a time. Client Users monitor only their authenticated client's data and never select a client manually.
 - Audio initialization and unlocking are restricted to the authenticated, authorized Live Monitor. Super Admin must first select an authorized active client. Login, Dashboard, Clients, Users, Unknown Events, Reports, the Report Form, and every other non-monitoring page must show authorized content directly and must never initialize or play System Ready, alert voice, siren, or monitoring audio.
@@ -373,6 +385,22 @@ Super Admin can create/edit/view client users, filter by client, activate/deacti
 - The Super Admin Live Monitor selector row may include only the selected tenant's real-time active-alert count and the existing rectangular Reset Alerts control. The count uses active frontend state, clears on tenant switch, includes Calling/Emergency/Code Blue, and the reset confirmation identifies the selected tenant and states that other tenants are unaffected. These controls must not alter the original monitor grids, Code Blue design, Navbar, sidebar, slider, or Client User monitor.
 - Client User monitoring must preserve the original Live Monitor layout and fullscreen Code Blue behavior. Super Admin monitoring must preserve the original single-alert and multiple-alert grid, ordering, sizing rules, responsive behavior, and latest Code Blue selection/display logic; only the Super Admin Code Blue container is confined to the available management content area so it cannot cover the NavBar, sidebar, or client selector. No additional Code Blue grids, counters, room indicators, tabs, carousels, or controls are introduced.
 - Preserve alert priority (Code Blue, Emergency, Calling), Edge TTS primary with Kokoro fallback, pronunciation, siren sequencing, strict location matching, tenant audio isolation, MP3 validation, atomic publication, protected audio access, the separate authenticated presence-only namespace, and remove Demo Mode completely. These are approved target requirements, not evidence of implementation.
+
+### Current approved monitoring continuity
+
+- Client User monitoring is one authenticated, tenant-scoped lifecycle shared by
+  Live Monitor, Dashboard, Date Range Form, and Generated Reports. Normal
+  navigation preserves one authorized socket, alert state, audio controller, and
+  unlock state; it must not create duplicate monitoring sockets or playback
+  controllers.
+- Client User Code Blue audio continues while report surfaces remain visible.
+  The original fullscreen Code Blue presentation remains on Live Monitor.
+- Super Admin monitoring remains selected-client scoped: one explicitly selected
+  active tenant per browser tab. Switching selection clears the previous tenant's
+  alert/audio scope and initializes only the newly selected tenant.
+- Login remains silent. Automatic unlock uses the real playback result, and the
+  original Live Monitor Audio Locked screen/manual Enable Audio fallback remains
+  available.
 
 Client users receive only their authorized client events. Super Admin may select a client and view that client's Live Monitor.
 
@@ -480,13 +508,15 @@ No extra tables, columns, audit modules, or features may be added to resolve the
 |---|---|
 | Application database tables | 4 |
 | Total database columns | 44 |
-| Proposed new npm packages | 19 |
-| Frontend packages | 4 |
-| Backend packages | 9 |
-| Development/testing packages | 6 |
+| Current approved dependency direction | Existing package manifests and lockfiles |
+| Frontend management packages | `antd`, `@ant-design/icons`, `@tanstack/react-query`, `dayjs` |
+| Backend security/management packages | `bcryptjs`, `helmet`, `express-rate-limit`, `zod`, `cookie-parser`, `pino`, `pino-http`, `node-cron`, `@inquirer/prompts` |
+| Backend regression packages | `vitest`, `supertest`, `@types/supertest`, `@types/cookie-parser`, `pino-pretty` |
+| Browser verification | Playwright MCP and Chrome DevTools MCP; no `@playwright/test` |
 | MCP servers | 4 |
-| Implementation phases | 12 |
-| Implementation status | All PENDING |
+| Original implementation phases | 12 (historical phase records) |
+| Improvement phases | 6 |
+| Current phase boundary | Improvement Phase 06 pending; do not start without approval and verification |
 | Super Admin creation | `npm run super-admin` |
 | Session validity | 7 days |
 | Session expiry warning | 30 minutes |

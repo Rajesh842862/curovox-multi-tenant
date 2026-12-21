@@ -1,6 +1,8 @@
 -- Curovox MultiTenant approved schema.
 -- Run only against the local curovox_multi_tenant database after a backup.
--- This script creates the three new application tables only.
+-- This script creates the three multi-tenant tables only:
+-- clients, users, and user_sessions. The existing 17-column ncb_esp live event
+-- table is intentionally preserved and is not created or altered here.
 
 USE `curovox_multi_tenant`;
 

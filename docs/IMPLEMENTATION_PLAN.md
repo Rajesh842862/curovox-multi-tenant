@@ -2,18 +2,106 @@
 
 **Project context:** Personal local learning, development, demonstration, and portfolio project only; not intended for clinical use or hospital deployment. No clinical handover workflow or hospital operational approval is required. Security, tenant isolation, data integrity, and approved technical requirements remain mandatory.
 
-**Status:** Phases 01–12 implementation and verification evidence are recorded as completed in this plan. Release preparation is pending separate Git approval.
+**Status:** Documentation synchronization baseline for branch `multi-tenant`. The
+original 12 implementation phases are historical records, including the
+historically completed original Phase 06. The current improvement program has
+six phases; Improvement Phase 05/P4 is the latest recorded checkpoint and
+**Improvement Phase 06 remains PENDING** and must not start automatically. Later phase
+entries and proposals retained below are historical records unless this current
+status section explicitly says otherwise.
 **Captured:** 2026-12-04  
 **Requirements:** `docs/REQUIREMENTS.md`  
 **Current application reference:** `docs/PROJECT_CONTEXT.md`
 
-Historical phase entries retain their original checkpoint wording and limitations. The consolidated phase summary and latest verification entries are the current reference. This plan is ordered to protect existing alert behavior and prevent tenant data leakage.
+Historical phase entries retain their original checkpoint wording, test results,
+and limitations. They are preserved for traceability and are not new approval to
+resume a superseded proposal. The consolidated status below is the current
+reference and is ordered to protect existing alert behavior and prevent tenant
+data leakage.
+
+## Consolidated current project status
+
+### Current implementation
+
+- The current source contains the multi-tenant clients/users/session model,
+  role-specific login routes, server-side session authorization, CSRF protection,
+  Super Admin management surfaces, tenant-scoped monitoring, protected audio,
+  reports/CSV, Unknown Events, shared monitoring lifecycle, and the approved
+  Curovox theme behavior.
+- The current database target remains exactly four tables and 44 columns:
+  `clients` (9), `users` (10), `user_sessions` (8), and the preserved `ncb_esp`
+  live event table (17).
+- Demo Mode is removed from current source. Historical Demo Mode planning text
+  below is superseded and must not be used to reintroduce it.
+- The backend source contains 29 permanent regression tests across
+  `backend/tests/`. The frontend has no repository test runner.
+- Browser verification remains an MCP workflow using Playwright MCP and Chrome
+  DevTools MCP; `@playwright/test` is intentionally absent from the current
+  frontend manifest.
+
+### Current phase boundary
+
+- Original implementation Phases 01–12 are preserved as historical phase records;
+  original Phase 06 is not the pending phase in this current status.
+- Improvement Phase 05/P4 is the latest current implementation checkpoint
+  recorded here.
+- **Improvement Phase 06 is PENDING.** Do not execute its integration, browser, or database
+  verification proposal without separate approval.
+- No application implementation, dependency installation, service startup, or
+  database operation occurred during this documentation synchronization.
+
+### Latest dependency baseline
+
+The current manifests and lockfiles are authoritative. The current frontend
+declares React 19, Vite 7, TypeScript 5.7, React Router 7, Ant Design 6,
+TanStack Query 5, Socket.IO Client 4, Swiper 12, ApexCharts 5, Tailwind CSS 4,
+Axios, PapaParse, Sonner, and Lucide React. The backend declares Express 5,
+Socket.IO 4, `mysql2`, Zod, bcryptjs, Helmet, Express Rate Limit, Pino/Pino HTTP,
+node-cron, Edge TTS, Kokoro, Transformers, Vitest, and Supertest. Notable current
+manifest values include `react-router-dom ^7.13.1`, `axios ^1.13.6`,
+`mysql2 ^3.17.2`, and `node-edge-tts ^1.2.12`.
+
+`@playwright/test` was intentionally removed from the frontend dependency
+direction. It must not be re-added merely to perform MCP browser verification.
+
+### Latest Presence investigation
+
+The controlled local backend-restart investigation is historical evidence, not a
+fix or a passed regression requirement:
+
+- Two temporary tenant clients and users were created through the authorized UI,
+  tested in isolated browser contexts, and removed by exact IDs.
+- The backend restart produced transient Socket.IO transport `500` responses, but
+  both `/presence` and `/monitor` eventually reconnected without browser refresh
+  or re-login.
+- The Super Admin Users page ultimately showed both temporary users Online.
+- The original stale/permanently-disconnected Presence failure was **not
+  reproduced**.
+- The suspected namespace-handshake/readiness race remains **unconfirmed**.
+- No source-code fix was implemented for this investigation.
+- `ncb_esp` was not modified; temporary clients, users, and sessions were removed.
+
+The existing source's temporary-unavailable reconnect handling is documented as
+current behavior; it must not be described as a newly implemented fix from this
+investigation.
+
+### Phase taxonomy and evidence interpretation
+
+The first program is the original 12-phase MultiTenant implementation
+(`Phase 01` through `Phase 12`). The later read-only improvement program is a
+separate six-phase sequence (`Improvement Phase 01` through `Improvement Phase
+06`), represented by the later Phase 1–6 improvement headings below. Historical
+test counts such as 83 passed or 17 skipped belong to their recorded executions;
+they are not the current 29-test source inventory and must not be presented as a
+new run during this documentation review.
 
 ## Release-readiness reference
 
 - The completed MultiTenant source is present in `backend/` and `frontend/`; no application source or database structure is being changed for release preparation.
 - The current repository snapshot has no local Git commit history. This is an accepted release-preparation limitation; no history will be recreated.
-- No automated test files are present. The backend `npm test` script remains documented and correctly reports that no test files were found.
+- The backend source contains 29 permanent regression tests. The frontend has no
+  repository test runner. The exact result of a future `npm test` run must be
+  recorded from that run and must not be inferred from this inventory.
 - `AGENTS.md` is a repository instruction file and is intended to be included in the release. Local credentials, `.env` files, `credential.md`, `opencode.json`, runtime caches, generated audio, logs, build output, and browser artifacts remain excluded.
 - The current root `README.md` is the operational starting point for future sessions; the three project documents remain the authoritative requirements and implementation-history references.
 
@@ -51,7 +139,8 @@ Historical phase entries retain their original checkpoint wording and limitation
 - Frontend TypeScript check: passed.
 - Frontend lint: passed with the existing TanStack Virtual incompatible-library warning.
 - Frontend production build: passed after the final reset-generation guard.
-- Backend `npm test`: no test files found, exit code 1; this remains the explicitly accepted repository limitation.
+- Historical pre-regression-suite record: backend `npm test` reported no test
+  files at that checkpoint. This is superseded by the current 29-test inventory.
 - No database records, schema, credentials, packages, UI layout, or live alert data were changed. No screenshots were required because the corrections do not change visible layout or theme behavior.
 
 **Known limitation:** Cross-date report correctness now reads all tenant events through the requested end date before applying report filtering. Phase 2 will optimize this query and add report-processing limits without changing the corrected pairing semantics.
@@ -85,7 +174,8 @@ Historical phase entries retain their original checkpoint wording and limitation
 
 - Backend typecheck/build: passed.
 - Frontend TypeScript/lint/build: passed; lint retains the existing TanStack Virtual warning.
-- Backend `npm test`: no test files found, exit code 1; no automated test files were created.
+- Historical pre-regression-suite record: no automated tests had been created at
+  that checkpoint. This is superseded by the current 29-test inventory.
 - Batch resolver smoke verification: one SQL execution for multiple event codes; active and unmatched results preserved.
 - Report smoke verification: defensive sorting and database-ordered processing produced identical pairing, duration, and status output.
 - Database structure and records were not modified. No socket authorization frequency or polling exclusive queue changes were made.
@@ -285,7 +375,7 @@ The phase cannot advance automatically. After reporting evidence, ask the user t
 | Package group | Versions |
 |---|---|
 | Frontend dependencies | `antd@6.7.2`, `@ant-design/icons@6.3.4`, `@tanstack/react-query@5.108.4`, `dayjs@1.11.23` |
-| Frontend devDependencies | `@playwright/test@1.65.2` |
+| Historical Phase 01 frontend devDependencies (superseded) | `@playwright/test@1.65.2` was installed at that checkpoint and is intentionally absent from the current manifest |
 | Backend dependencies | `bcryptjs@3.0.3`, `helmet@8.3.0`, `express-rate-limit@8.7.5`, `zod@4.6.7`, `cookie-parser@1.4.7`, `pino@10.4.0`, `pino-http@11.0.0`, `node-cron@4.6.0`, `@inquirer/prompts@8.8.1` |
 | Backend devDependencies | `vitest@5.1.2`, `supertest@7.3.2`, `@types/supertest@7.2.1`, `@types/cookie-parser@1.4.10`, `pino-pretty@13.2.0` |
 
@@ -1221,13 +1311,15 @@ No fabricated database latency, alert polling, TTS, CPU, memory, or React-render
 - Migrated session restore/login/logout, reset, reports, dashboard, management pages, Unknown Events, profile, presence refresh, and Super Admin client loading to the common client.
 - No automatic retries were added; reset and other non-idempotent mutations remain single-attempt requests.
 - Changed files: `frontend/src/api/client.ts` plus the migrated consumers listed above.
-- Verification: frontend typecheck passed; lint passed with the existing TanStack Virtual warning; production build passed; backend typecheck/build passed; backend test command still reports no test files found and no test files were created.
+- Historical verification record from before the permanent regression suite:
+  frontend and backend static checks passed at that checkpoint. The current
+  backend test inventory is documented in the consolidated status above.
 
 ### Phase 3 remaining verification and approval
 
 - Protected alert, audio, reset, database-failure, expiry, revocation, and client-deactivation scenarios remain pending and are not marked passed.
 - Static verification and safe GUI regression passed with screenshots and network/console evidence. No schema, index, credential, package, polling queue, or socket authorization-frequency changes were made.
-- Phase 4 investigation is authorized, but Phase 4 implementation remains unapproved.
+- Improvement Phase 04 investigation is authorized, but Improvement Phase 04 implementation remains unapproved.
 
 ### Phase 3 isolated regression evidence
 
@@ -1240,7 +1332,7 @@ No fabricated database latency, alert polling, TTS, CPU, memory, or React-render
 - Playwright opened the real application entry page at `/login`; the existing Client Code, Email Address, Password, and Sign In controls were present. The only console error was the expected unauthenticated `/api/auth/me` 401.
 - No authenticated credentials, session fixtures, live alert actions, reset actions, audio generation, schema changes, package changes, or dependency changes were used during this smoke pass.
 
-**Remaining manual/runtime limitation:** protected alert/audio/reset mutations, temporary database outage recovery, and session revocation/inactive-client transitions remain pending. They are carried forward into Phase 4 audio verification and Phase 6 final reliability verification.
+**Remaining manual/runtime limitation:** protected alert/audio/reset mutations, temporary database outage recovery, and session revocation/inactive-client transitions remain pending. They are carried forward into Improvement Phase 04 audio verification and Improvement Phase 06 final reliability verification.
 
 ### Phase 3 visible GUI regression evidence
 
@@ -1280,9 +1372,9 @@ Temporary fixture records were deleted by exact IDs/predicates. Final counts ret
 
 ### Phase 3 carry-forward
 
-- Protected alert/audio/reset regression cases are pending Phase 4 verification.
-- Database-failure, expiry, revocation, and client-deactivation reliability cases are pending Phase 6 final verification.
-- The existing Ant Design `dropdownRender` deprecation warning observed during GUI verification is recorded for Phase 5; it was not changed in Phase 3.
+- Protected alert/audio/reset regression cases are pending Improvement Phase 04 verification.
+- Database-failure, expiry, revocation, and client-deactivation reliability cases are pending Improvement Phase 06 final verification.
+- The existing Ant Design `dropdownRender` deprecation warning observed during GUI verification is recorded for Improvement Phase 05; it was not changed in Improvement Phase 03.
 
 #### Dependency remediation review
 
@@ -1346,7 +1438,7 @@ The user requested a remediation review without authorizing package changes. Cur
 - Preserved existing loading cleanup, Audio Locked fallback, successful report/CSV behavior, and existing Console statements.
 - Verification: frontend typecheck and build passed; lint passed with the existing TanStack Virtual warning.
 
-### Phase 4 — Regression and browser verification
+### Improvement Phase 04 — Regression and browser verification
 
 **Status:** Automated and mocked-browser verification completed; authenticated live-role and live-alert coverage remains limited; UI approval pending.
 
@@ -1357,7 +1449,7 @@ The user requested a remediation review without authorizing package changes. Cur
 - Browser entry flow, invalid login feedback, session-restore failure feedback, monitoring connection feedback, defensive dashboard error handling, and report failure feedback were verified with Playwright.
 - Screenshots were saved directly under `ui-screenshots/` with `phase4-` filenames.
 
-#### Phase 4 limitations
+#### Improvement Phase 04 limitations
 
 - No live authenticated Super Admin or Client User browser workflow was run in this phase because no test credentials were used and no live alert was induced.
 - No database outage, missing-table mutation, deadlock, TTS provider outage, or browser audio failure was deliberately triggered.
@@ -1495,7 +1587,7 @@ EH-010 (database timeout policy), EH-014 (callback-pool monitoring), and EH-020 
 - Its foreign-key definitions explicitly include `ON DELETE RESTRICT`; the live `SHOW CREATE TABLE` output omits that clause and uses the engine's default restrictive behavior. `docs/DATABASE_SETUP.sql` follows the live definition while preserving the same observed behavior.
 - The live database confirmed `utf8mb4_general_ci`, InnoDB, the expected four tables, and 44 columns.
 
-## Phase 4 — Audio System Optimization and Reliability
+## Improvement Phase 04 — Audio System Optimization and Reliability
 
 **Status:** READ-ONLY INVESTIGATION COMPLETE — implementation requires explicit approval
 
@@ -1540,23 +1632,23 @@ EH-010 (database timeout policy), EH-014 (callback-pool monitoring), and EH-020 
    - Source tracing confirms `startPoller()` is not invoked; normal monitoring uses `startTenantPolling()` and the authenticated `/monitor` namespace. This makes the legacy poller/audio path unreachable through the current startup flow, but the root Socket.IO namespace still has a connection handler at `:712–740` and global emission helpers remain in the server.
    - This is not changed during the read-only phase. Any removal, root-namespace restriction, or consolidation requires explicit approval because ingestion compatibility and existing alert behavior are protected.
 
-### Phase 4 read-only verification plan
+### Improvement Phase 04 read-only verification plan
 
 - Inspect all audio configuration, generated-file lifecycle, route authorization, tenant notification, queue saturation, Edge/Kokoro fallback, and browser playback paths.
 - Run only dependency-injected or unit-style simulations that do not touch the live database or generate live alerts.
 - Use Playwright/Chrome DevTools for safe Audio Locked, autoplay rejection, network audio failure, reconnect, theme, and responsive checks without creating `ncb_esp` events.
 - Record exact files/lines, source-verified behavior, runtime limitations, security impact, and proposed implementation changes.
-- Do not implement Phase 4 changes until this investigation report is approved.
+- Do not implement Improvement Phase 04 changes until this investigation report is approved.
 
-### Phase 4 investigation conclusion
+### Improvement Phase 04 investigation conclusion
 
-- No Phase 4 implementation was performed.
+- No Improvement Phase 04 implementation was performed.
 - Static source audit completed for the audio queue, Edge/Kokoro generation and fallback, MP3 publication, tenant-scoped monitoring delivery, audio-route authorization, browser unlock/playback lifecycle, reconnect reconciliation, and legacy global path.
 - Source-verified strengths: alert state is emitted before TTS; queue work is bounded and deduplicated; generated files are validated and atomically published; tenant audio-ready notifications are revalidated before delivery; playback callbacks are generation-guarded; and cleared alerts are not announced after generation completes.
 - Source-verified risks requiring approved design/implementation work: global `server-error` and legacy root-namespace emissions are not tenant-scoped; audio authorization uses a configurable recent-row lookback; queue-full work is dropped without a dedicated repair signal; and browser/engine failure matrices remain runtime-unverified.
 - No live alert, TTS provider call, database outage, `ncb_esp` mutation, screenshot, dependency install, or application behavior change was performed during this investigation.
 
-### Proposed Phase 4 implementation plan — awaiting explicit approval
+### Proposed Improvement Phase 04 implementation plan — awaiting explicit approval
 
 1. **Tenant-scoped audio error delivery**
    - Replace global audio-generation and queue-full frontend notifications with an authorized tenant-scoped delivery path.
@@ -1584,7 +1676,7 @@ EH-010 (database timeout policy), EH-014 (callback-pool monitoring), and EH-020 
 
 **Pre-approval implementation status:** Not started. Source edits, package changes, database operations, live alert generation, screenshots, commits, pushes, and deployment were prohibited until the implementation scope was explicitly approved.
 
-### Phase 4 approved implementation — Gates 1, 2, 3 and 5
+### Improvement Phase 04 approved implementation — Gates 1, 2, 3 and 5
 
 **Status:** IMPLEMENTED and isolated GUI regression accepted by user on 2026-12-19 — Gate 4 held; protected production audio scenarios remain pending
 
@@ -1632,14 +1724,16 @@ EH-010 (database timeout policy), EH-014 (callback-pool monitoring), and EH-020 
 - Frontend TypeScript: **PASS**
 - Frontend build: **PASS**
 - Frontend lint: **PASS with the existing TanStack Virtual warning**
-- Backend test command: **NOT TESTED/PASS unavailable** — repository contains no test files; Vitest exited with code 1 and no permanent tests were added.
+- Historical investigation record from before the permanent regression suite:
+  the backend test command was unavailable at that checkpoint. The current
+  source contains 29 permanent regression tests.
 
 #### GUI/runtime verification
 
 - Visible Playwright opened the real `/login` entry page through normal navigation: **PASS**.
 - Visible empty-login validation through the Sign In control: **PASS**.
 - Light desktop and dark mobile entry screenshots captured under `ui-screenshots/`.
-- Browser console showed only the expected anonymous `/api/auth/me` HTTP 401; no new Phase 4 exception was observed.
+- Browser console showed only the expected anonymous `/api/auth/me` HTTP 401; no new Improvement Phase 04 exception was observed.
 - Authenticated live monitoring/audio, autoplay rejection, audio-load failure, reconnect playback, alert lifecycle, reset, Code Blue, emergency siren, and duplicate playback remain **NOT TESTED** because no approved live event fixture or protected event mutation was used.
 
 #### Gate 4 — held
@@ -1792,7 +1886,7 @@ The `Server` instance, `/monitor`, `/presence`, tenant engine, reset route, audi
 - **Data integrity:** no database writes, schema operations, event replay, or audio-file operations are part of this investigation or a future cleanup by default.
 - **Regression:** undocumented root clients, historical operational scripts, and assumptions in deployment wrappers are the main risk. Current frontend workflows should be unaffected because they use named namespaces.
 
-### Safe isolated GUI plan for remaining Phase 4 audio scenarios
+### Safe isolated GUI plan for remaining Improvement Phase 04 audio scenarios
 
 This plan is documented only; it was not executed during the Gate 4 investigation.
 
@@ -1812,13 +1906,13 @@ This plan is documented only; it was not executed during the Gate 4 investigatio
   9. Audio cache reuse and missing/invalid temporary-file recovery.
 - Use Playwright network interception only against the isolated harness or temporary audio responses. Do not modify React state, browser storage, database rows, or production event data to simulate success.
 - Use Chrome DevTools to capture console errors, network status, audio requests, socket namespace requests, and reconnect behavior.
-- Save screenshots only in the project-root `ui-screenshots/` directory with descriptive Phase 4 filenames. Do not include credentials, tokens, or sensitive records.
+- Save screenshots only in the project-root `ui-screenshots/` directory with descriptive Improvement Phase 04 filenames. Do not include credentials, tokens, or sensitive records.
 - Mark audible speaker output as **NOT TESTED** unless independently observable; browser `play()` resolution alone is not proof of human-audible output.
 - Keep protected live Calling, Emergency, Code Blue, reset, database outage, expiry, revocation, and deactivation scenarios **NOT TESTED** unless separately approved with an isolated fixture and backup/cleanup protocol.
 
 **Gate 4 conclusion:** source tracing supports keeping the root namespace explicitly rejected and retaining the current named-namespace architecture. The user accepted this investigation and recommendation on 2026-12-19. Legacy removal is not implemented and remains deferred pending any future external-consumer review and separate approval.
 
-### Phase 4 isolated audio GUI regression results
+### Improvement Phase 04 isolated audio GUI regression results
 
 **Verification date:** 2026-12-19  
 **Runtime:** separate temporary Vite frontend on `127.0.0.1:5174` with a temporary in-memory Express/Socket.IO fixture server on `127.0.0.1:5510`; the existing application and live database were not used or interrupted. Synthetic sessions were `TEST-A`/client `101` and `TEST-B`/client `202`. Synthetic MP3 responses were served from a temporary directory copied from an existing file; no repository audio file was modified.
@@ -1870,13 +1964,13 @@ This plan is documented only; it was not executed during the Gate 4 investigatio
 
 All synthetic session state was cleared and both visible sessions logged out. Temporary harness processes and temporary audio directories were stopped/removed. No source, database, configuration, dependency, credential, schema, or existing audio file was modified during this GUI regression.
 
-## Phase 5 — Architecture and Maintainability Improvement
+## Improvement Phase 05 — Architecture and Maintainability Improvement
 
 **Status:** P0 CHARACTERIZATION AND COMPOSITION SEAMS COMPLETE — P1A requires separate explicit approval  
 **Investigation date:** 2026-12-19  
 **Scope:** backend and frontend source structure, dependency boundaries, type safety, lifecycle/error handling, legacy Socket.IO compatibility, and refactoring risks. No application source, UI, database schema, indexes, records, credentials, dependencies, configuration, or audio files were changed.
 
-### Phase 5 preservation constraints
+### Improvement Phase 05 preservation constraints
 
 - Preserve all accepted Phase 1–4 behavior, including session expiry/revocation, tenant isolation, monitoring continuity, audio authorization and recovery, reports, reset behavior, Code Blue, Audio Locked, navigation, themes, responsive layout, and the existing `ncb_esp` ingestion/read order.
 - Keep the root/default Socket.IO namespace explicitly rejected. Do not re-enable it.
@@ -1966,7 +2060,7 @@ All synthetic session state was cleared and both visible sessions logged out. Te
 - **Performance/security impact:** no intended behavior/performance change; avoid introducing extra contexts that cause broad rerenders. Keep tenant authorization server-side and preserve socket generation checks.
 - **Regression risk:** very high because audio unlock, queue order, Code Blue, reconnect duplicate prevention, and session-ended precedence are approved behaviors.
 - **Priority/sequence:** P1, but implement only after backend composition boundaries and with characterization tests.
-- **Verification:** existing Phase 4 isolated GUI scenarios, alert reducer tests, mocked media `play()` success/failure, unlock fallback, cancellation/ack/reset, reconnect snapshot, duplicate prevention, `alert-audio-ready`, tenant error isolation, logout, session expiry, mobile/dark UI, and render-count checks.
+- **Verification:** existing Improvement Phase 04 isolated GUI scenarios, alert reducer tests, mocked media `play()` success/failure, unlock fallback, cancellation/ack/reset, reconnect snapshot, duplicate prevention, `alert-audio-ready`, tenant error isolation, logout, session expiry, mobile/dark UI, and render-count checks.
 
 ### F5-06 — Monitoring and report UI components are larger than their responsibilities
 
@@ -2043,9 +2137,9 @@ All synthetic session state was cleared and both visible sessions logged out. Te
 - **References:** `backend/server.ts:204–228` root middleware authenticates then rejects; `:233–609` legacy global pipeline; `:611–626` active tenant namespace/authorization; `:765–793` root connection handler; `docs/IMPLEMENTATION_PLAN.md:1660–1758` prior Gate 4 investigation.
 - **Current architecture:** `/monitor` and `/presence` are active named namespaces. The default namespace is explicitly rejected. The legacy global array/poller/TTS path is compiled but not started by current startup; it remains latent code.
 - **Problem:** dead duplicate code increases maintenance and accidental reactivation risk, but external undocumented consumers cannot be ruled out from repository evidence alone.
-- **Proposed architecture:** keep explicit default namespace rejection and named namespace architecture unchanged. Do not delete or re-enable root code in Phase 5. If later approved, remove legacy pipeline in a separate compatibility-confirmed phase with a diff limited to unreachable global infrastructure.
+- **Proposed architecture:** keep explicit default namespace rejection and named namespace architecture unchanged. Do not delete or re-enable root code in Improvement Phase 05. If later approved, remove legacy pipeline in a separate compatibility-confirmed phase with a diff limited to unreachable global infrastructure.
 - **Before structure:** rejected root plus latent global pipeline.
-- **After structure (proposal only, not Phase 5 implementation):** rejected root boundary remains; active `/monitor` and `/presence` remain; legacy pipeline removed only after external compatibility sign-off.
+- **After structure (proposal only, not Improvement Phase 05 implementation):** rejected root boundary remains; active `/monitor` and `/presence` remain; legacy pipeline removed only after external compatibility sign-off.
 - **Maintainability benefit:** eventual reduction of duplicate code, not safely realizable yet.
 - **Performance/security impact:** keeping rejection preserves current isolation; re-enabling root is not recommended and would increase security risk.
 - **Regression risk:** low to current runtime if unchanged; high if root is enabled or legacy code is removed without compatibility confirmation.
@@ -2150,9 +2244,9 @@ The initial implementation should not create duplicate contexts or a generic CRU
 6. **P4 — Management-page reuse and focused code-quality improvements:** separately approved narrow shared request/action utilities, unused-import cleanup, and focused type/error improvements.
 7. **Deferred compatibility decision:** separately decide whether unreachable legacy root/global code may be removed. Root namespace remains explicitly rejected regardless.
 
-Each step must stop for verification and approval before the next step. No Phase 6 work is included in this proposal.
+Each step must stop for verification and approval before the next step. No Improvement Phase 06 work is included in this proposal.
 
-## Phase 5 verification requirements
+## Improvement Phase 05 verification requirements
 
 - Backend: `npm run typecheck`, `npm run build`, focused unit/integration tests for session, authorization, tenant replay/poll/reset, reports, audio queue/repair, health readiness, root rejection, and shutdown.
 - Frontend: `npm run lint`, `npx tsc --noEmit`, `npm run build`, focused tests for alert state/audio lifecycle/report request handling, and visible Playwright navigation from the entry page.
@@ -2162,11 +2256,11 @@ Each step must stop for verification and approval before the next step. No Phase
 - Lifecycle: repeated mount/unmount, client switch, logout/login, socket reconnect, session expiry/revocation, initialization retry, SIGINT/SIGTERM, and resource leak checks.
 - UI: if visible UI changes, capture fresh screenshots in the project-root `ui-screenshots/` folder for desktop/tablet/mobile and light/dark states, then obtain explicit UI approval before marking the slice complete.
 
-### Phase 5 decision
+### Improvement Phase 05 decision
 
-This is a complete read-only investigation and implementation proposal. The proposal preserves all Phase 1–4 improvements and all documented NOT TESTED, SIMULATED, and deferred statuses. P0 is approved and complete; P1A, P1B, P2, P3, and P4 each require separate approval. Phase 6, commit, push, and deployment remain unstarted.
+This is a complete read-only investigation and implementation proposal. The proposal preserves all Improvement Phases 01–04 and all documented NOT TESTED, SIMULATED, and deferred statuses. P0 is approved and complete; P1A, P1B, P2, P3, and P4 each require separate approval. Improvement Phase 06, commit, push, and deployment remain unstarted.
 
-## Phase 5 P0 — Characterization and Composition Seams
+## Improvement Phase 05 P0 — Characterization and Composition Seams
 
 **Status:** COMPLETE — waiting for separate P1A approval  
 **Scope boundary:** P0 added permanent isolated Vitest regression tests and only three minimal testability seams. It did not extract the application, runtime, lifecycle, monitoring, or audio coordinator. It did not move or remove files, change initialization order, or touch the legacy global pipeline.
@@ -2366,7 +2460,7 @@ No files are authorized for removal or relocation in P1A without another explici
 
 Authentication/session boundary cleanup and lifecycle error handling are addressed in P1A only where required for the backend runtime boundary. Reporting error/type boundaries are addressed in P2. Frontend request/error handling and `AlertProvider` type boundaries are addressed in P1B/P2. Focused unused-import and TypeScript cleanup is deferred to P4 unless required to safely complete an earlier slice.
 
-## Phase 5 P1A — Backend Runtime and Lifecycle Modularization
+## Improvement Phase 05 P1A — Backend Runtime and Lifecycle Modularization
 
 **Status:** COMPLETE — waiting for separate P1B approval  
 **Scope:** Express composition, Socket.IO composition, tenant audio coordination, and backend runtime/lifecycle ownership only. No frontend source, schema, dependency, configuration, credential, audio-file, or legacy global-pipeline changes were made.
@@ -2618,7 +2712,7 @@ frontend/src/components/PresenceBridge.tsx
 
 No UI redesign, route change, theme change, new package, audio behavior change, or backend boundary change is proposed. Before implementation, the exact overlap with current shared monitoring continuity must be reviewed and approved. P1B must run the existing backend suite, frontend typecheck/lint/build, Playwright and Chrome DevTools desktop/tablet/mobile light/dark verification, fresh screenshots in `ui-screenshots/`, and obtain explicit UI approval before completion.
 
-#### Deferred Phase 4 improvements — documented only
+#### Deferred Improvement Phase 04 improvements — documented only
 
 - Collision-resistant audio filenames.
 - Priority-based TTS generation.
@@ -2627,13 +2721,13 @@ No UI redesign, route change, theme change, new package, audio behavior change, 
 
 #### Protection confirmation
 
-- Phase 1, Phase 2, and Phase 3 improvements were preserved.
+- Improvement Phases 01, 02, and 03 were preserved.
 - No database records, schema, indexes, constraints, credentials, dependencies, configuration values, or existing audio files were modified, deleted, or renamed.
 - No existing UI design was changed.
 - Current pronunciation, alert priority, emergency voice–siren–voice sequence, Code Blue behavior, and Audio Locked fallback were preserved.
-- No Phase 5, commit, push, or deployment was started.
+- No Improvement Phase 05, commit, push, or deployment was started.
 
-## Phase 5 P1B — Frontend Monitoring Architecture Extraction
+## Improvement Phase 05 P1B — Frontend Monitoring Architecture Extraction
 
 **Status:** COMPLETE — waiting for separate P2 approval  
 **Scope:** Frontend monitoring internals only. The existing `AlertProvider` / `useAlert` compatibility facade remains in place. No backend source, REST contract, Socket.IO contract, consumer component, CSS, theme, route, navigation, dependency, configuration, credential, database, or audio-file changes were made.
@@ -2833,7 +2927,7 @@ Captured directly in the existing project-root `ui-screenshots/` directory:
 - `phase5-p1b-regression-navigation-dashboard-light-desktop.png`
 - `phase5-p1b-regression-navigation-reports-light-desktop.png`
 
-## Phase 5 P2 — Reporting Service and Type Boundaries
+## Improvement Phase 05 P2 — Reporting Service and Type Boundaries
 
 **Status:** IMPLEMENTED, VERIFIED, AND ACCEPTED — P3 approved by user
 
@@ -2872,13 +2966,13 @@ P2 extracted the reporting repository, pure report-processing service, report ty
 
 - Browser verification used a temporary synthetic HTTP/Socket.IO fixture, so it verifies rendered navigation and frontend compatibility, not real SQL execution or live database contents.
 - P2's CSV limitation was closed during P3 Step 1: the actual Blob was captured and decoded. It matched the expected 17 headers, descending row order, formatted values, two-row count, Tenant A-only values, `text/csv;charset=utf-8;` type, and filename `Tamsen Alert Reports - ( 01-12-2026 - 19-12-2026 ).csv`.
-- Real database query execution, live audio, OS-level network loss, production backend integration, and true React StrictMode verification remain deferred to Phase 6 as previously approved.
+- Real database query execution, live audio, OS-level network loss, production backend integration, and true React StrictMode verification remain deferred to Improvement Phase 06 as previously approved.
 
 ### P3 decision
 
 P2 was accepted by the user and P3 UI Modularization was explicitly approved. P3 implementation and verification are recorded below.
 
-## Phase 5 P3 — UI Modularization
+## Improvement Phase 05 P3 — UI Modularization
 
 **Status:** IMPLEMENTED AND VERIFIED — awaiting explicit UI and phase approval before P4
 
@@ -2955,18 +3049,18 @@ The before/after report screenshots retained the same Navbar, summary-card geome
 
 ### Known limitations
 
-- GUI verification used a temporary synthetic HTTP/Socket.IO fixture; real MariaDB query execution remains deferred to Phase 6.
+- GUI verification used a temporary synthetic HTTP/Socket.IO fixture; real MariaDB query execution remains deferred to Improvement Phase 06.
 - The fixture verified Tenant A-only report data and selected-client routing, but did not use two real database tenants or real production authorization.
 - External healthcare image hosts were blocked by the browser environment in some login surfaces; existing fallback behavior remains unchanged.
-- Real audio playback, OS-level network loss, production backend integration, and true React StrictMode verification remain deferred to Phase 6.
+- Real audio playback, OS-level network loss, production backend integration, and true React StrictMode verification remain deferred to Improvement Phase 06.
 
 ### Updated P4 proposal
 
 P4 was explicitly approved by the user. The implementation and verification are recorded below.
 
-## Phase 5 P4 — Focused Frontend Type Safety and Maintainability
+## Improvement Phase 05 P4 — Focused Frontend Type Safety and Maintainability
 
-**Status:** IMPLEMENTED, VERIFIED, AND ACCEPTED — Phase 5 closed by user
+**Status:** IMPLEMENTED, VERIFIED, AND ACCEPTED — Improvement Phase 05 closed by user
 
 ### Step 1 investigation findings
 
@@ -3060,7 +3154,7 @@ No backend production source, API/Socket.IO contract, database, dependency, cred
 
 ### Known limitations and NOT TESTED
 
-- Management GUI verification used the existing synthetic HTTP/Socket.IO fixture; real MariaDB execution and production authorization remain deferred to Phase 6.
+- Management GUI verification used the existing synthetic HTTP/Socket.IO fixture; real MariaDB execution and production authorization remain deferred to Improvement Phase 06.
 - The fixture did not provide complete summary payloads for every management endpoint; this exposed and verified the new defensive partial-response handling, but it does not replace real backend contract verification.
 - Synthetic mutation scenarios were not executed to avoid creating fixture records; create/edit/activation/deactivation, password reset, and force logout controls were rendered but not submitted. Existing backend tests remain the automated regression gate.
 - True two-tenant database isolation, real session revocation, real audio playback, OS-level network loss, and StrictMode behavior remain NOT TESTED in P4.
@@ -3068,24 +3162,24 @@ No backend production source, API/Socket.IO contract, database, dependency, cred
 
 ### Complete Phase 5 summary
 
-P2 characterization and actual CSV Blob verification passed. P3 modularized monitoring and reporting boundaries without changing behavior. P4 centralized genuine management presentation/type seams and removed unsafe assertions without changing contracts or business rules. Phase 5 is complete and accepted, with all documented limitations carried into the Phase 6 plan.
+P2 characterization and actual CSV Blob verification passed. P3 modularized monitoring and reporting boundaries without changing behavior. P4 centralized genuine management presentation/type seams and removed unsafe assertions without changing contracts or business rules. Improvement Phase 05 is complete and accepted, with all documented limitations carried into the Improvement Phase 06 plan.
 
-### Detailed Phase 6 verification proposal
+### Detailed Improvement Phase 06 verification proposal
 
-Phase 6 should remain separate and requires explicit approval. Proposed scope:
+Improvement Phase 06 should remain separate and requires explicit approval. Proposed scope:
 
 1. Controlled local MariaDB integration verification using the authorized ignored `credential.md` instructions and a backup, without mutating `ncb_esp` schema/data.
 2. Verify the four approved tables/44 columns, tenant-safe management queries, report queries, unknown-event classification, reset scope, session expiry, Force Logout, and deactivation behavior against real database records.
 3. Run the full backend regression suite plus focused real-database integration checks, then clean only test-created records and verify pre-existing records remain unchanged.
 4. Run end-user Playwright navigation from login through Super Admin management, reports, monitoring, tenant selection, refresh, protected routes, mobile drawer, both themes, and error/network states.
 5. Use Chrome DevTools to inspect console/network failures, Socket.IO authorization, request cancellation, and performance on desktop/tablet/mobile.
-6. Capture fresh screenshots in `ui-screenshots/`, document all real-database and browser limitations, and stop for explicit Phase 6 approval before any later phase, commit, push, or deployment.
+6. Capture fresh screenshots in `ui-screenshots/`, document all real-database and browser limitations, and stop for explicit Improvement Phase 06 approval before any later phase, commit, push, or deployment.
 
-## Phase 6 — Read-Only Investigation and Final Verification Proposal
+## Improvement Phase 06 — Read-Only Investigation and Final Verification Proposal
 
-**Status:** PROPOSED ONLY — awaiting explicit approval; no Phase 6 tests or database access have started
+**Status:** PENDING — awaiting explicit approval; no Improvement Phase 06 tests or database access have started
 
-### Phase 6 objective
+### Improvement Phase 06 objective
 
 Perform the final local verification of the approved multi-tenant application against the existing MariaDB environment and controlled synthetic clients/users, without changing application functionality, schema, dependencies, credentials, configuration, or existing records. This phase is verification only; any defect requiring a business-rule, architecture, schema, package, authentication-policy, tenant-isolation, UI, audio, or alert-behavior change stops for separate approval.
 
@@ -3094,7 +3188,7 @@ Perform the final local verification of the approved multi-tenant application ag
 1. Read the ignored project-root `credential.md` immediately before database setup. Never print it, copy credentials into commands, logs, screenshots, tests, source, or documentation. Credentials remain only in `backend/.env`.
 2. Confirm the target database, MariaDB host, user, and backup destination before connecting. Do not connect to production or an unknown database.
 3. Create and verify a backup before any controlled mutation. If backup verification fails, stop.
-4. Treat `ncb_esp` as immutable. Do not insert, update, delete, truncate, replay, acknowledge, reset, or alter its schema, indexes, data, ordering, or pairing during Phase 6.
+4. Treat `ncb_esp` as immutable. Do not insert, update, delete, truncate, replay, acknowledge, reset, or alter its schema, indexes, data, ordering, or pairing during Improvement Phase 06.
 5. Do not add tables, columns, indexes, audit records, packages, fixture dependencies, or configuration. The application remains exactly four tables/44 columns.
 6. Use unique synthetic identifiers with a `PH6_` prefix for permitted `clients`, `users`, and `user_sessions` test records only. Never reuse existing client codes, emails, IDs, event values, or employee data.
 7. Keep mutation scenarios in explicit transactions where supported, record inserted primary keys, and clean up only records created by the current run. Never issue broad cleanup predicates such as `DELETE FROM users`.
@@ -3108,7 +3202,7 @@ The approved setup will contain:
 
 - The existing local `curovox_multi_tenant` MariaDB database, accessed through MySQL MCP and the existing backend configuration.
 - A verified pre-test backup stored outside source control, with its path recorded privately in the test log.
-- A temporary Phase 6 test-run identifier, for example `PH6_20261219_<run-id>`, used in synthetic client codes and test email addresses.
+- A temporary Improvement Phase 06 test-run identifier, for example `PH6_20261219_<run-id>`, used in synthetic client codes and test email addresses.
 - The existing backend and frontend packages run from their own directories:
 
 ```powershell
@@ -3179,7 +3273,7 @@ mariadb --database curovox_multi_tenant --execute "CHECKSUM TABLE clients, users
 
 1. Verify exact table names, columns, types, nullability, indexes, and constraints against approved requirements.
 2. Confirm `ncb_esp` row count, `sno` ordering properties, and event-pairing fields using read-only aggregate queries.
-3. Confirm no Phase 6 records exist before setup using the unique run prefix.
+3. Confirm no Improvement Phase 06 records exist before setup using the unique run prefix.
 4. Verify report and unknown-event queries can read existing records without mutating them.
 
 **Acceptance criteria**
@@ -3329,7 +3423,7 @@ Set-Location .\backend
 node .\scripts\phase6-concurrency-check.mjs --users 4 --duration 60 --base-url http://127.0.0.1:5000
 ```
 
-The script does not currently exist and must not be created until Phase 6 approval. Its implementation must use synthetic identities, bounded concurrency, no live alerts, and no `ncb_esp` writes.
+The script does not currently exist and must not be created until Improvement Phase 06 approval. Its implementation must use synthetic identities, bounded concurrency, no live alerts, and no `ncb_esp` writes.
 
 **Acceptance criteria**
 
@@ -3383,9 +3477,9 @@ The script does not currently exist and must not be created until Phase 6 approv
 6. Store screenshots only in the project-root `ui-screenshots/` folder with no credentials or sensitive data.
 7. Update this plan with gate results, exact commands, evidence filenames, known failures, cleanup results, and NOT TESTED scenarios.
 
-### Phase 6 approval gate
+### Improvement Phase 06 approval gate
 
-This is a complete proposal only. No Phase 6 service startup, database connection, backup, mutation, alert, audio playback, load test, or security test has been executed. Phase 6 execution requires explicit user approval of this gate-wise plan. Any scope expansion or failed safety precondition requires a new approval before continuing. Commit, push, and deployment remain prohibited.
+This is a complete proposal only. No Improvement Phase 06 service startup, database connection, backup, mutation, alert, audio playback, load test, or security test has been executed. Improvement Phase 06 execution requires explicit user approval of this gate-wise plan. Any scope expansion or failed safety precondition requires a new approval before continuing. Commit, push, and deployment remain prohibited.
 
 ## Updated P2 proposal (historical)
 
@@ -3424,7 +3518,7 @@ backend/routes/weeklyReportRoute.ts
 
 P2 must not change frontend monitoring architecture, audio policy, Socket.IO contracts, tenant authorization rules, schema, records, dependencies, or UI layout. It must run the 24 backend regression tests, backend typecheck/build, frontend typecheck/lint/build, isolated report tests, and report/CSV browser verification before completion.
 
-### Phase 4 carry-forward from Phase 3
+### Improvement Phase 04 carry-forward from Improvement Phase 03
 
 - Protected alert/audio/reset mutation cases remain pending and are not marked passed.
-- Database-failure, expiry, revocation, and client-deactivation reliability cases are carried forward to Phase 6 final verification.
+- Database-failure, expiry, revocation, and client-deactivation reliability cases are carried forward to Improvement Phase 06 final verification.
