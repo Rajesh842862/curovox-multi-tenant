@@ -43,11 +43,11 @@ export class TenantMonitoringEngine {
 					[this.processor.lastProcessedSno, this.batchSize]
 				);
 				if (!rows.length) return;
-				for (const row of rows) {
-					const event = row as TenantEvent;
-					const result = await this.processor.process(event);
+				const events = rows as TenantEvent[];
+				const results = await this.processor.processBatch(events);
+				for (const [index, result] of results.entries()) {
 					if (result.kind === "applied") {
-						for (const listener of this.listeners) listener(result.clientId, { ...event });
+						for (const listener of this.listeners) listener(result.clientId, { ...events[index] });
 					}
 				}
 				if (rows.length < this.batchSize) return;
@@ -64,19 +64,28 @@ export class TenantMonitoringEngine {
 	 * that client's state. The inserted rows remain in the ordered event stream,
 	 * so other sessions observe the reset through normal polling.
 	 */
-	resetClient(clientId: number): Promise<number> {
+	resetClient(clientId: number, isStillAuthorized?: () => boolean): Promise<number> {
 		return this.exclusive(async () => {
 			if (!this.processor) throw new Error("Tenant monitoring has not been initialized.");
-			const alerts = this.state.snapshot(clientId);
-			if (alerts.length === 0) return 0;
-			const [clients] = await this.pool.execute<RowDataPacket[]>(
-				"SELECT client_code FROM clients WHERE id = ?", [clientId]
-			);
-			const clientCode = clients[0]?.client_code as string | undefined;
-			if (!clientCode) throw new Error("The reset client no longer exists.");
+			if (isStillAuthorized && !isStillAuthorized()) return -1;
 			const connection = await this.pool.getConnection();
+			let resetCount = 0;
 			try {
 				await connection.beginTransaction();
+				const [clients] = await connection.execute<RowDataPacket[]>(
+					"SELECT client_code, status FROM clients WHERE id = ? FOR UPDATE", [clientId]
+				);
+				if (!clients.length || clients[0].status !== "active") {
+					await connection.commit();
+					return -1;
+				}
+				const clientCode = clients[0].client_code as string;
+				const alerts = this.state.snapshot(clientId);
+				resetCount = alerts.length;
+				if (alerts.length === 0) {
+					await connection.commit();
+					return 0;
+				}
 				for (const alert of alerts) {
 					await connection.execute(
 						`INSERT INTO ncb_esp
@@ -98,7 +107,7 @@ export class TenantMonitoringEngine {
 				connection.release();
 			}
 			this.state.clearClient(clientId);
-			return alerts.length;
+			return resetCount;
 		});
 	}
 

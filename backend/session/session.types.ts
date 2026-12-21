@@ -9,6 +9,19 @@ export type LogoutReason =
 	| "client_inactive"
 	| "session_expired";
 
+export type SessionAuthenticationFailure =
+	| "missing"
+	| "invalid"
+	| "logged_out"
+	| "revoked"
+	| "expired"
+	| "user_inactive"
+	| "client_inactive";
+
+export type SessionAuthenticationResult =
+	| { authenticated: true; identity: AuthenticatedIdentity }
+	| { authenticated: false; reason: SessionAuthenticationFailure };
+
 export interface SessionRecord {
 	sessionId: string;
 	userId: number;
@@ -28,7 +41,7 @@ export interface SessionRepository {
 		expiresAt: Date;
 		verifiedPasswordHash: string;
 	}): Promise<void>;
-	findActiveSession(sessionId: string, now: Date): Promise<AuthenticatedIdentity | null>;
+	findActiveSession(sessionId: string, now: Date): Promise<SessionAuthenticationResult>;
 	touchSession(sessionId: string, now: Date): Promise<void>;
 	logoutSession(sessionId: string, reason: LogoutReason, now: Date): Promise<boolean>;
 	revokeUserSessions(userId: number, reason: LogoutReason, now: Date): Promise<number>;

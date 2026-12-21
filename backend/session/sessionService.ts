@@ -1,7 +1,12 @@
 import crypto from "crypto";
 import { EventEmitter } from "events";
 import { AuthenticatedIdentity } from "../auth/auth.types";
-import { LogoutReason, SessionRepository } from "./session.types";
+import {
+	LogoutReason,
+	SessionAuthenticationFailure,
+	SessionAuthenticationResult,
+	SessionRepository,
+} from "./session.types";
 import { environment } from "../config/environment";
 
 export const SESSION_DURATION_MS = environment.SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000;
@@ -33,12 +38,37 @@ export const authenticateSession = async (
 	token: string | undefined,
 	now = new Date()
 ): Promise<AuthenticatedIdentity | null> => {
-	if (!token) return null;
+	const result = await authenticateSessionResult(repository, token, now);
+	return result.authenticated ? result.identity : null;
+};
+
+export const authenticateSessionResult = async (
+	repository: SessionRepository,
+	token: string | undefined,
+	now = new Date()
+): Promise<SessionAuthenticationResult> => {
+	if (!token) return { authenticated: false, reason: "missing" };
 	const sessionId = hashSessionToken(token);
-	const identity = await repository.findActiveSession(sessionId, now);
-	if (!identity) return null;
+	const result = await repository.findActiveSession(sessionId, now);
+	if (!result.authenticated) return result;
 	await repository.touchSession(sessionId, now);
-	return identity;
+	return result;
+};
+
+export const sessionFailureToSocketReason = (reason: SessionAuthenticationFailure): string => {
+	switch (reason) {
+		case "expired":
+			return "session_expired";
+		case "revoked":
+		case "logged_out":
+			return "session_revoked";
+		case "user_inactive":
+			return "user_inactive";
+		case "client_inactive":
+			return "client_inactive";
+		default:
+			return "session_invalid";
+	}
 };
 
 export const revokeSession = (

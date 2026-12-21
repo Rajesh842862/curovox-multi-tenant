@@ -1,5 +1,4 @@
 import express from "express";
-import { Pool, RowDataPacket } from "mysql2/promise";
 import { TenantMonitoringEngine } from "../service/tenantMonitoringEngine";
 import { MonitoringSelectionStore } from "../session/monitoringSelection";
 import { requireCsrf, requireSession } from "../session/sessionMiddleware";
@@ -17,7 +16,6 @@ import { apiError } from "../middleware/apiError";
  */
 export function createResetRouter(
 	sessions: SessionRepository,
-	pool: Pool,
 	engine: TenantMonitoringEngine,
 	selections: MonitoringSelectionStore,
 	notifyReset: (clientId: number) => void
@@ -32,6 +30,7 @@ export function createResetRouter(
 		}
 
 		let clientId: number | null = null;
+		let selectionTabId: string | null = null;
 
 		if (identity.role === "user") {
 			if (identity.resetPermission !== "allowed" || !identity.clientId) {
@@ -46,23 +45,24 @@ export function createResetRouter(
 				return;
 			}
 			const selectedId = Number(requested);
-			if (!selections.has(hashSessionToken(req.sessionToken), selectedId)) {
+			const tabId = req.header("x-monitor-tab-id");
+			if (!tabId || tabId.length > 128 ||
+				!selections.has(hashSessionToken(req.sessionToken), tabId, selectedId)) {
 				res.status(403).json({ success: false, message: "Select this client in Live Monitor first." });
 				return;
 			}
 			clientId = selectedId;
+			selectionTabId = tabId;
 		}
 
 		try {
-			const [clients] = await pool.execute<RowDataPacket[]>(
-				"SELECT id FROM clients WHERE id = ? AND status = 'active'", [clientId]
-			);
-			if (!clients.length) {
-				res.status(403).json({ success: false, message: "The client is not active." });
+			const resetCount = await engine.resetClient(clientId, identity.role === "super_admin"
+				? () => Boolean(selectionTabId && selections.has(hashSessionToken(req.sessionToken as string), selectionTabId, clientId as number))
+				: undefined);
+			if (resetCount < 0) {
+				res.status(403).json({ success: false, message: "The monitoring selection changed. Select the client again." });
 				return;
 			}
-
-			const resetCount = await engine.resetClient(clientId);
 			if (resetCount > 0) notifyReset(clientId);
 			res.json({ success: true, resetCount, clientId });
 		} catch (error) {

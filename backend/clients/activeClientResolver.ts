@@ -22,4 +22,43 @@ export class ActiveClientResolver {
     if (!rows.length) return null;
     return { id: Number(rows[0].id), clientCode: String(rows[0].client_code) };
   }
+
+  /**
+   * Resolve one batch using the database's comparison and collation rules.
+   * The derived request table keeps the original input value beside each
+   * result, so callers do not need to reproduce MariaDB collation behavior in
+   * JavaScript.
+   */
+  async resolveMany(clientCodes: readonly (string | null | undefined)[]): Promise<Map<string, ActiveClient | null>> {
+    const validCodes = clientCodes.filter(
+      (clientCode): clientCode is string =>
+        typeof clientCode === "string" && clientCode.trim().length > 0,
+    );
+    const resolved = new Map<string, ActiveClient | null>();
+    if (validCodes.length === 0) return resolved;
+
+    const requestedRows = validCodes
+      .map((_, index) => index === 0 ? "SELECT ? AS requested_code" : "UNION ALL SELECT ?")
+      .join(" ");
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT requested.requested_code, c.id, c.client_code
+       FROM (${requestedRows}) AS requested
+       LEFT JOIN clients c
+         ON c.client_code = requested.requested_code
+        AND c.status = 'active'`,
+      validCodes,
+    );
+
+    for (const row of rows) {
+      const requestedCode = String(row.requested_code);
+      resolved.set(
+        requestedCode,
+        row.id == null
+          ? null
+          : { id: Number(row.id), clientCode: String(row.client_code) },
+      );
+    }
+
+    return resolved;
+  }
 }

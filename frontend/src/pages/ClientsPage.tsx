@@ -4,41 +4,22 @@ import { ApartmentOutlined, PlusOutlined } from "@ant-design/icons";
 import { Building2, CalendarDays, Eye, Hash, Mail, MapPin, Pencil, Phone, Power, UserCheck, Users } from "lucide-react";
 import { Alert, App, Button, Card, Col, Descriptions, Form, Input, Modal, Row, Select, Space, Table, Typography } from "antd";
 import { useSession } from "../context/SessionContext";
+import { apiRequest, ApiError } from "../api/client";
 import CurovoxStatusBadge from "../components/CurovoxStatusBadge";
+import AdminSummaryCards from "../components/AdminSummaryCards";
+import type { AdminClient, AdminClientListResponse, AdminStatus } from "../types/admin";
 
-type Status = "active" | "inactive";
-type Client = {
-	id: number; clientCode: string; clientName: string; email: string | null;
-	phoneNumber: string | null; address: string | null; status: Status;
-	totalUsers: number; activeUsers: number; createdAt: string; updatedAt: string;
-};
-type Payload = {
-	clients: Client[]; total: number;
-	summary: { totalClients: number; activeClients: number; inactiveClients: number };
-};
-type Fields = { clientCode: string; clientName: string; email?: string; phoneNumber?: string; address?: string; status: Status };
+type Fields = { clientCode: string; clientName: string; email?: string; phoneNumber?: string; address?: string; status: AdminStatus };
+type ClientMutation =
+	| { url: string; method: "POST"; body: Fields }
+	| { url: string; method: "PUT"; body: Omit<Fields, "clientCode" | "status"> }
+	| { url: string; method: "PATCH"; body: { status: AdminStatus } };
 
 function formatDate(value: string): string {
 	const date = new Date(value);
 	return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, {
 		dateStyle: "medium", timeStyle: "short",
 	}).format(date);
-}
-
-class RequestError extends Error {
-	constructor(message: string, readonly status: number, readonly field?: string) { super(message); }
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-	const csrf = document.cookie.split("; ").find((part) => part.startsWith("curovox_csrf="))?.slice("curovox_csrf=".length);
-	const response = await fetch(url, {
-		credentials: "include", ...init,
-		headers: { ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": decodeURIComponent(csrf) } : {}), ...init?.headers },
-	});
-	if (response.status === 401) window.dispatchEvent(new Event("curovox:session-ended"));
-	const data = await response.json() as { message?: string; field?: string };
-	if (!response.ok) throw new RequestError(data.message ?? "Unable to complete the request.", response.status, data.field);
-	return data as T;
 }
 
 export default function ClientsPage() {
@@ -48,38 +29,38 @@ export default function ClientsPage() {
 	const [search, setSearch] = useState("");
 	const [status, setStatus] = useState("");
 	const [page, setPage] = useState(1);
-	const [editing, setEditing] = useState<Client | null>(null);
-	const [details, setDetails] = useState<Client | null>(null);
-	const [statusClient, setStatusClient] = useState<Client | null>(null);
+	const [editing, setEditing] = useState<AdminClient | null>(null);
+	const [details, setDetails] = useState<AdminClient | null>(null);
+	const [statusClient, setStatusClient] = useState<AdminClient | null>(null);
 	const [formOpen, setFormOpen] = useState(false);
 	const [form] = Form.useForm<Fields>();
 	const query = useQuery({
 		queryKey: ["clients", search, status, page],
-		queryFn: () => request<Payload>(`/api/admin/clients?${new URLSearchParams({ search, status, page: String(page), pageSize: "10" })}`),
+		queryFn: () => apiRequest<AdminClientListResponse>(`/api/admin/clients?${new URLSearchParams({ search, status, page: String(page), pageSize: "10" })}`),
 		retry: false,
 	});
 	const mutation = useMutation({
-		mutationFn: ({ url, method, body }: { url: string; method: string; body: object }) =>
-			request(url, { method, body: JSON.stringify(body) }),
+		mutationFn: ({ url, method, body }: ClientMutation) =>
+			apiRequest(url, { method, body: JSON.stringify(body) }),
 		onSuccess: async (_result, variables) => {
 			const title = variables.method === "POST" ? "Client created successfully." :
 				variables.method === "PUT" ? "Client updated successfully." :
-				(variables.body as { status?: Status }).status === "active" ? "Client activated successfully." : "Client deactivated successfully.";
+				variables.body.status === "active" ? "Client activated successfully." : "Client deactivated successfully.";
 			notification.success({ key: "client-operation", title, placement: "topRight", duration: 3, role: "status" });
 			setFormOpen(false); setStatusClient(null);
 			await queryClient.invalidateQueries({ queryKey: ["clients"] });
 			await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
 		},
 		onError: (error) => {
-			if (error instanceof RequestError && error.field === "clientCode") form.setFields([{ name: "clientCode", errors: [error.message] }]);
+			if (error instanceof ApiError && error.field === "clientCode") form.setFields([{ name: "clientCode", errors: [error.message] }]);
 			notification.error({ key: "client-operation", title: "Client operation failed.", description: error.message, placement: "topRight" });
 		},
 	});
 	useEffect(() => {
-		if ((query.error instanceof RequestError && query.error.status === 401) ||
-			(mutation.error instanceof RequestError && mutation.error.status === 401)) clearSession();
+		if ((query.error instanceof ApiError && query.error.status === 401) ||
+			(mutation.error instanceof ApiError && mutation.error.status === 401)) clearSession();
 	}, [clearSession, mutation.error, query.error]);
-	const openForm = (client: Client | null) => {
+	const openForm = (client: AdminClient | null) => {
 		setEditing(client); mutation.reset(); form.resetFields();
 		form.setFieldsValue(client ? { ...client, email: client.email ?? "", phoneNumber: client.phoneNumber ?? "", address: client.address ?? "" } : { status: "active" });
 		setFormOpen(true);
@@ -87,42 +68,36 @@ export default function ClientsPage() {
 	const submit = (values: Fields) => {
 		if (mutation.isPending) return;
 		const { clientCode, status: clientStatus, ...other } = values;
-		mutation.mutate({
-			url: editing ? `/api/admin/clients/${editing.id}` : "/api/admin/clients",
-			method: editing ? "PUT" : "POST",
-			body: editing ? other : { ...other, clientCode, status: clientStatus },
-		});
+		if (editing) {
+			mutation.mutate({ url: `/api/admin/clients/${editing.id}`, method: "PUT", body: other });
+		} else {
+			mutation.mutate({ url: "/api/admin/clients", method: "POST", body: { ...other, clientCode, status: clientStatus } });
+		}
 	};
 	const cards = [
-		{ label: "Total Clients", value: query.data?.summary.totalClients, tone: "primary" },
-		{ label: "Active Clients", value: query.data?.summary.activeClients, tone: "success" },
-		{ label: "Inactive Clients", value: query.data?.summary.inactiveClients, tone: "warning" },
+		{ label: "Total Clients", value: query.data?.summary?.totalClients, tone: "primary" },
+		{ label: "Active Clients", value: query.data?.summary?.activeClients, tone: "success" },
+		{ label: "Inactive Clients", value: query.data?.summary?.inactiveClients, tone: "warning" },
 	];
 	return <div className="admin-dashboard">
 		<div className="clients-heading"><Typography.Title level={2}>Clients</Typography.Title>
 			<Button type="primary" icon={<PlusOutlined />} onClick={() => openForm(null)}>Add Client</Button></div>
 		{query.isError && <Alert type="error" showIcon message={query.error.message} />}
-		<Row gutter={[16, 16]}>
-			{cards.map((card) => <Col xs={24} sm={12} xl={8} key={card.label}>
-				<Card className={`admin-stat-card admin-stat-${card.tone}`} loading={query.isLoading}>
-					<div className="admin-stat-content"><span className="admin-stat-icon"><ApartmentOutlined /></span>
-						<div><div className="admin-stat-title">{card.label}</div><strong className="admin-stat-value">{card.value ?? 0}</strong></div></div>
-				</Card></Col>)}
-		</Row>
+		<AdminSummaryCards cards={cards.map((card) => ({ ...card, icon: <ApartmentOutlined /> }))} loading={query.isLoading} xlSpan={8} />
 		<Card title="Client Overview" className="admin-table-card" extra={<Space wrap>
 			<Input.Search aria-label="Search clients" placeholder="Search clients" allowClear onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
 			<Select aria-label="Filter by status" value={status} onChange={(value) => { setStatus(value); setPage(1); }}
 				options={[{ value: "", label: "All statuses" }, { value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }]} />
 		</Space>}>
-			<Table<Client> rowKey="id" loading={query.isLoading} dataSource={query.data?.clients ?? []} scroll={{ x: 1000 }}
+			<Table<AdminClient> rowKey="id" loading={query.isLoading} dataSource={query.data?.clients ?? []} scroll={{ x: 1000 }}
 				pagination={{ current: page, total: query.data?.total ?? 0, pageSize: 10, onChange: setPage, showSizeChanger: false }}
 				columns={[
 					{ title: "Client Code", dataIndex: "clientCode" }, { title: "Client Name", dataIndex: "clientName" },
 					{ title: "Email", dataIndex: "email", render: (value: string | null) => value || "—" },
 					{ title: "Phone Number", dataIndex: "phoneNumber", render: (value: string | null) => value || "—" },
-					{ title: "Status", dataIndex: "status", render: (value: Status) => <CurovoxStatusBadge status={value} /> },
+					{ title: "Status", dataIndex: "status", render: (value: AdminStatus) => <CurovoxStatusBadge status={value} /> },
 					{ title: "Total Users", dataIndex: "totalUsers", align: "right" },
-					{ title: "Actions", render: (_: unknown, client: Client) => <Space>
+					{ title: "Actions", render: (_: unknown, client: AdminClient) => <Space>
 						<Button className="curovox-action curovox-action-primary" icon={<Eye size={14} />} size="small" onClick={() => setDetails(client)}>View Details</Button>
 						<Button className="curovox-action curovox-action-warning" icon={<Pencil size={14} />} size="small" onClick={() => openForm(client)}>Edit</Button>
 						<Button className={`curovox-action curovox-action-${client.status === "active" ? "danger" : "success"}`} icon={<Power size={14} />} size="small" onClick={() => { mutation.reset(); setStatusClient(client); }}>{client.status === "active" ? "Deactivate" : "Activate"}</Button>

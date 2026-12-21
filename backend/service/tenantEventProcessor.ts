@@ -19,15 +19,26 @@ export class TenantEventProcessor {
 		this.cursor = initialCursor;
 	}
 
-	get lastProcessedSno(): number { return this.cursor; }
+  get lastProcessedSno(): number { return this.cursor; }
 
-	async process(event: TenantEvent): Promise<ProcessResult> {
-		if (!Number.isSafeInteger(event.sno) || event.sno < 1) throw new Error("Invalid event sequence.");
-		if (event.sno <= this.cursor) return { kind: "already_processed" };
-		const client = await this.clients.resolve(event.client_code);
-		if (!client) {
-			this.cursor = event.sno;
-			return { kind: "excluded" };
+  async process(event: TenantEvent): Promise<ProcessResult> {
+    const clients = await this.clients.resolveMany([event.client_code]);
+    return this.applyResolved(event, clients.get(event.client_code ?? "") ?? null);
+  }
+
+  async processBatch(events: readonly TenantEvent[]): Promise<ProcessResult[]> {
+    const clients = await this.clients.resolveMany(events.map((event) => event.client_code));
+    return events.map((event) =>
+      this.applyResolved(event, clients.get(event.client_code ?? "") ?? null)
+    );
+  }
+
+  private applyResolved(event: TenantEvent, client: Awaited<ReturnType<ActiveClientResolver["resolve"]>>): ProcessResult {
+    if (!Number.isSafeInteger(event.sno) || event.sno < 1) throw new Error("Invalid event sequence.");
+    if (event.sno <= this.cursor) return { kind: "already_processed" };
+    if (!client) {
+      this.cursor = event.sno;
+      return { kind: "excluded" };
 		}
 		const kind = this.state.apply(client.id, event);
 		this.cursor = event.sno;

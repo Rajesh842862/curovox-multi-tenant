@@ -22,10 +22,8 @@ export async function replayTenantEvents(pool: Pool, batchSize = 500): Promise<{
 				[cursor, highWaterMark, batchSize]
 			);
 			if (!rows.length) break;
-			for (const row of rows) {
-				await processor.process(row as TenantEvent);
-				cursor = Number(row.sno);
-			}
+			await processor.processBatch(rows as TenantEvent[]);
+			cursor = Number(rows[rows.length - 1].sno);
 			if (rows.length < batchSize) break;
 		}
 		if (cursor < highWaterMark) throw new Error("Tenant history replay did not reach its high-water mark.");

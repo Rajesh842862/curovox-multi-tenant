@@ -1,6 +1,10 @@
 import { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { AuthenticatedIdentity } from "../auth/auth.types";
-import { LogoutReason, SessionRepository } from "./session.types";
+import {
+	LogoutReason,
+	SessionAuthenticationResult,
+	SessionRepository,
+} from "./session.types";
 import { InvalidCredentialsError } from "../auth/authService";
 import { transactionRetry } from "./transactionRetry";
 import { environment } from "../config/environment";
@@ -79,14 +83,14 @@ export class MySqlSessionRepository implements SessionRepository {
 		}
 	}
 
-	async findActiveSession(sessionId: string, now: Date): Promise<AuthenticatedIdentity | null> {
+	async findActiveSession(sessionId: string, now: Date): Promise<SessionAuthenticationResult> {
 		return transactionRetry(this.pool, "session_authentication", async (connection) => {
 			// Discover immutable ownership first; locking reads below revalidate it.
 			const [initial] = await connection.execute<RowDataPacket[]>(
 				`SELECT s.user_id, u.client_id FROM user_sessions s
 				 JOIN users u ON u.id = s.user_id WHERE s.session_id = ?`, [sessionId]
 			);
-			if (!initial.length) return null;
+			if (!initial.length) return { authenticated: false, reason: "invalid" };
 			const userId = Number(initial[0].user_id);
 			const clientId = initial[0].client_id as number | null;
 			let client: RowDataPacket | undefined;
@@ -101,13 +105,23 @@ export class MySqlSessionRepository implements SessionRepository {
 				[userId]
 			);
 			const user = users[0];
-			if (!user || user.client_id !== clientId) return null;
+			if (!user || user.client_id !== clientId) {
+				return { authenticated: false, reason: "invalid" };
+			}
 			const [sessions] = await connection.execute<RowDataPacket[]>(
 				"SELECT session_status, expires_at > ? AS unexpired FROM user_sessions WHERE session_id = ? AND user_id = ? FOR UPDATE",
 				[sqlDate(now), sessionId, userId]
 			);
 			const session = sessions[0];
-			if (!session || session.session_status !== "active") return null;
+			if (!session) return { authenticated: false, reason: "invalid" };
+			if (session.session_status !== "active") {
+				const reason = session.session_status === "logged_out"
+					? "logged_out"
+					: session.session_status === "revoked"
+						? "revoked"
+						: "expired";
+				return { authenticated: false, reason };
+			}
 			const inactiveUser = user.status !== "active";
 			const inactiveClient = user.role === "user" && (!client || client.status !== "active");
 			if (inactiveUser || inactiveClient) {
@@ -115,16 +129,25 @@ export class MySqlSessionRepository implements SessionRepository {
 					"UPDATE user_sessions SET session_status = 'revoked', logout_reason = ?, logout_at = ? WHERE session_id = ? AND session_status = 'active'",
 					[inactiveUser ? "user_inactive" : "client_inactive", sqlDate(now), sessionId]
 				);
-				return null;
+				return {
+					authenticated: false,
+					reason: inactiveUser ? "user_inactive" : "client_inactive",
+				};
 			}
 			if (!Number(session.unexpired)) {
 				await connection.execute(
 					"UPDATE user_sessions SET session_status = 'expired', logout_reason = 'session_expired', logout_at = ? WHERE session_id = ? AND session_status = 'active'",
 					[sqlDate(now), sessionId]
 				);
-				return null;
+				return { authenticated: false, reason: "expired" };
 			}
-			return toIdentity({ ...user, client_code: user.role === "user" ? client?.client_code ?? null : null } as IdentityRow);
+			return {
+				authenticated: true,
+				identity: toIdentity({
+					...user,
+					client_code: user.role === "user" ? client?.client_code ?? null : null,
+				} as IdentityRow),
+			};
 		});
 	}
 

@@ -1,7 +1,12 @@
 import { Pool, RowDataPacket } from "mysql2/promise";
 import { Server, Socket } from "socket.io";
 import { SessionRepository } from "./session.types";
-import { authenticateSession, hashSessionToken, sessionEvents } from "./sessionService";
+import {
+	authenticateSessionResult,
+	hashSessionToken,
+	sessionEvents,
+	sessionFailureToSocketReason,
+} from "./sessionService";
 import { errorContext } from "../config/errorContext";
 import { logger } from "../config/logger";
 
@@ -19,8 +24,10 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 	const notifyAdministrators = () => {
 		for (const socket of namespace.sockets.values()) {
 			if (!socket.data.ready || socket.data.identity.role !== "super_admin") continue;
-			void authenticateSession(sessions, socket.data.token).then((identity) => {
-				if (!identity || identity.role !== "super_admin") {
+			void authenticateSessionResult(sessions, socket.data.token).then((authentication) => {
+				if (!authentication.authenticated) {
+					end(socket, sessionFailureToSocketReason(authentication.reason));
+				} else if (authentication.identity.role !== "super_admin") {
 					socket.disconnect(true);
 				} else if (socket.connected && socket.data.ready) {
 					socket.emit("presence-changed");
@@ -32,7 +39,7 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 					operation: "notify_administrators",
 					socketId: socket.id,
 				}, "Presence revalidation failed; disconnecting socket");
-				socket.disconnect(true);
+				reportTemporaryFailure(socket);
 			});
 		}
 	};
@@ -42,11 +49,15 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 		socket.disconnect(true);
 	};
 
+	const reportTemporaryFailure = (socket: Socket): void => {
+		if (socket.connected) socket.emit("presence-temporary-unavailable");
+	};
+
 	namespace.use((socket, next) => {
 		const token = cookieValue(socket.handshake.headers.cookie);
-		void authenticateSession(sessions, token).then((identity) => {
-			if (!identity || !token) { next(new Error("Unauthorized")); return; }
-			socket.data.identity = identity;
+		void authenticateSessionResult(sessions, token).then((authentication) => {
+			if (!authentication.authenticated || !token) { next(new Error("Unauthorized")); return; }
+			socket.data.identity = authentication.identity;
 			socket.data.token = token;
 			socket.data.sessionId = hashSessionToken(token);
 			socket.data.ready = false;
@@ -71,8 +82,13 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 		// Revalidate after registration: a revocation during the handshake may
 		// have happened before this socket existed in the namespace.
 		void (async () => {
-			const identity = await authenticateSession(sessions, socket.data.token);
-			if (!identity || !socket.connected) { if (socket.connected) end(socket, "session_expired"); return; }
+			const authentication = await authenticateSessionResult(sessions, socket.data.token);
+			if (!authentication.authenticated || !socket.connected) {
+				if (socket.connected && !authentication.authenticated) {
+					end(socket, sessionFailureToSocketReason(authentication.reason));
+				}
+				return;
+			}
 			const [rows] = await pool.execute<RowDataPacket[]>(
 				`SELECT TIMESTAMPDIFF(MICROSECOND, UTC_TIMESTAMP(6), expires_at) AS remaining_us
 				 FROM user_sessions WHERE session_id = ? AND session_status = 'active'`,
@@ -80,14 +96,19 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 			);
 			const remaining = Number(rows[0]?.remaining_us ?? 0);
 			if (!socket.connected) return;
-			if (remaining <= 0) { end(socket, "session_expired"); return; }
-			expiryTimer = setTimeout(() => end(socket, "session_expired"), Math.ceil(remaining / 1000));
+			if (remaining > 0) expiryTimer = setTimeout(() => end(socket, "session_expired"), Math.ceil(remaining / 1000));
 			// Check again after the expiry query in case revocation raced with it.
-			const current = await authenticateSession(sessions, socket.data.token);
-			if (!current || !socket.connected) { if (socket.connected) end(socket, "session_expired"); return; }
-			socket.data.identity = current;
+			const currentAuthentication = await authenticateSessionResult(sessions, socket.data.token);
+			if (!currentAuthentication.authenticated || !socket.connected) {
+				if (socket.connected && !currentAuthentication.authenticated) {
+					end(socket, sessionFailureToSocketReason(currentAuthentication.reason));
+				}
+				return;
+			}
+			if (remaining <= 0) { end(socket, "session_expired"); return; }
+			socket.data.identity = currentAuthentication.identity;
 			socket.data.ready = true;
-			if (current.role === "user") notifyAdministrators();
+			if (currentAuthentication.identity.role === "user") notifyAdministrators();
 			else socket.emit("presence-changed");
 		})().catch((error) => {
 			logger.error({
@@ -96,7 +117,7 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 				operation: "presence_connection",
 				socketId: socket.id,
 			}, "Presence initialization failed; disconnecting socket");
-			socket.disconnect(true);
+			reportTemporaryFailure(socket);
 		});
 	});
 
@@ -112,8 +133,8 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 	const authorizationChanged = (id: number) => {
 		for (const socket of namespace.sockets.values()) {
 			if (!socket.data.ready || socket.data.identity.id !== id || socket.data.identity.role !== "user") continue;
-			void authenticateSession(sessions, socket.data.token).then((identity) => {
-				if (!identity) end(socket, "session_expired");
+			void authenticateSessionResult(sessions, socket.data.token).then((authentication) => {
+				if (!authentication.authenticated) end(socket, sessionFailureToSocketReason(authentication.reason));
 				else if (socket.connected && socket.data.ready) socket.emit("authorization-changed");
 			}).catch((error) => {
 				logger.warn({
@@ -122,7 +143,7 @@ export function installPresenceNamespace(io: Server, sessions: SessionRepository
 					operation: "presence_authorization_refresh",
 					socketId: socket.id,
 				}, "Presence authorization refresh failed; disconnecting socket");
-				socket.disconnect(true);
+				reportTemporaryFailure(socket);
 			});
 		}
 	};

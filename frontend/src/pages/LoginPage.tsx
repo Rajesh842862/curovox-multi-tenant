@@ -10,6 +10,7 @@ import {
 import { Alert, Button, Form, Input, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ApiError } from "../api/client";
 import {
   clearLoginRateLimitExpiry,
   readLoginRateLimitExpiry,
@@ -71,16 +72,15 @@ export default function LoginPage({ mode }: LoginPageProps) {
       await login({ ...values, mode });
       navigate(mode === "super_admin" ? "/admin" : "/", { replace: true });
     } catch (loginError) {
-      const failedLogin = loginError as Error & { status?: number; retryAfter?: string | null };
-      if (failedLogin.status === 429) {
-        const expiresAt = retryAfterToExpiry(failedLogin.retryAfter ?? null);
+      if (loginError instanceof ApiError && loginError.status === 429) {
+        const expiresAt = retryAfterToExpiry(loginError.retryAfter ?? null);
         if (expiresAt !== null) {
           saveLoginRateLimitExpiry(expiresAt);
           setCurrentTime(Date.now());
           setRateLimitExpiresAt(expiresAt);
           setError("");
         } else {
-          setError(failedLogin.message);
+          setError(loginError.message);
         }
       } else {
         setError(loginError instanceof Error ? loginError.message : "Unable to sign in.");

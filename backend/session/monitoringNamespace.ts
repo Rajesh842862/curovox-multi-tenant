@@ -6,16 +6,25 @@ import { generateAudioFilename } from "../service/ttsService";
 import { NcbEspData } from "../types";
 import { MonitoringSelectionStore } from "./monitoringSelection";
 import { SessionRepository } from "./session.types";
-import { authenticateSession, hashSessionToken, sessionEvents } from "./sessionService";
+import {
+	authenticateSessionResult,
+	hashSessionToken,
+	sessionEvents,
+	sessionFailureToSocketReason,
+} from "./sessionService";
 import { errorContext } from "../config/errorContext";
 import { logger } from "../config/logger";
+import type { ServerErrorPayload } from "../types";
 
 const sessionCookie = (header?: string): string | undefined =>
 	(header ?? "").split(";").map((part) => part.trim())
 		.find((part) => part.startsWith("curovox_session="))?.slice("curovox_session=".length);
 
 /** Attach the audio URL a tenant-scoped client is allowed to request. */
-const withAudio = (event: NcbEspData & { client_code?: string | null }): NcbEspData & { client_code?: string | null; audio: string } => {
+const withAudio = (
+	event: NcbEspData & { client_code?: string | null },
+	audioReady = false,
+): NcbEspData & { client_code?: string | null; audio: string; audioReady: boolean } => {
 	const canAnnounce = !isEndCallType(event.callType) &&
 		typeof event.room === "string" && typeof event.device_type === "string" &&
 		typeof event.callType === "string";
@@ -24,6 +33,7 @@ const withAudio = (event: NcbEspData & { client_code?: string | null }): NcbEspD
 		audio: canAnnounce ? `/audio/${generateAudioFilename(
 			event.room, event.device_type, event.callType, event.placeType
 		)}` : "",
+		audioReady,
 	};
 };
 
@@ -38,14 +48,15 @@ export function installMonitoringNamespace(
 	sessions: SessionRepository,
 	pool: Pool,
 	engine: TenantMonitoringEngine,
-	selections: MonitoringSelectionStore
+	selections: MonitoringSelectionStore,
+	isAudioReady: (event: NcbEspData) => Promise<boolean>,
 ) {
 	const namespace = io.of("/monitor");
 
 	const clearSelection = (socket: Socket) => {
 		const sessionId = socket.data.sessionId as string | undefined;
-		const selected = socket.data.clientId as number | null;
-		if (sessionId && selected) selections.remove(sessionId, selected);
+		const tabId = socket.data.tabId as string | undefined;
+		if (sessionId && tabId) selections.remove(sessionId, tabId);
 	};
 
 	const stop = (socket: Socket, reason: string) => {
@@ -55,6 +66,12 @@ export function installMonitoringNamespace(
 		socket.data.pendingClientId = null;
 		socket.emit("session-ended", { reason });
 		socket.disconnect(true);
+	};
+
+	const reportTemporaryFailure = (socket: Socket): void => {
+		if (!socket.connected || socket.data.temporaryUnavailable) return;
+		socket.data.temporaryUnavailable = true;
+		socket.emit("monitoring-temporary-unavailable");
 	};
 
 	/**
@@ -67,16 +84,20 @@ export function installMonitoringNamespace(
 		const previous: Promise<void> = socket.data.deliveryQueue ?? Promise.resolve();
 		socket.data.deliveryQueue = previous.then(async () => {
 			if (!socket.connected || generation !== socket.data.generation || socket.data.clientId !== clientId) return;
-			const identity = await authenticateSession(sessions, socket.data.token);
-			if (!identity) {
-				if (socket.connected) stop(socket, "session_expired");
+			const authentication = await authenticateSessionResult(sessions, socket.data.token);
+			if (!authentication.authenticated) {
+				if (socket.connected) stop(socket, sessionFailureToSocketReason(authentication.reason));
 				return;
 			}
+			socket.data.temporaryUnavailable = false;
 			const [clients] = await pool.execute<RowDataPacket[]>(
 				"SELECT id FROM clients WHERE id = ? AND status = 'active'", [clientId]
 			);
 			if (!socket.connected || generation !== socket.data.generation || socket.data.clientId !== clientId) return;
-			if (!clients.length || (identity.role === "user" && identity.clientId !== clientId)) {
+			if (!clients.length || (
+				authentication.identity.role === "user" &&
+				authentication.identity.clientId !== clientId
+			)) {
 				socket.data.generation++;
 				socket.data.clientId = null;
 				socket.emit("monitoring-unavailable");
@@ -91,7 +112,7 @@ export function installMonitoringNamespace(
 				socketId: socket.id,
 				clientId,
 			}, "Monitoring delivery validation failed");
-			if (socket.connected) stop(socket, "session_expired");
+			reportTemporaryFailure(socket);
 		});
 	};
 
@@ -104,14 +125,21 @@ export function installMonitoringNamespace(
 
 	namespace.use((socket, next) => {
 		const token = sessionCookie(socket.handshake.headers.cookie);
-		void authenticateSession(sessions, token).then((identity) => {
-			if (!token || !identity) { next(new Error("Unauthorized")); return; }
+		void authenticateSessionResult(sessions, token).then((authentication) => {
+			if (!token || !authentication.authenticated) { next(new Error("Unauthorized")); return; }
 			socket.data.token = token;
 			socket.data.sessionId = hashSessionToken(token);
-			socket.data.identity = identity;
+			const tabId = socket.handshake.auth?.monitorTabId;
+			if (typeof tabId !== "string" || tabId.length < 1 || tabId.length > 128) {
+				next(new Error("Unauthorized"));
+				return;
+			}
+			socket.data.tabId = tabId;
+			socket.data.identity = authentication.identity;
 			socket.data.generation = 0;
 			socket.data.clientId = null;
 			socket.data.pendingClientId = null;
+			socket.data.temporaryUnavailable = false;
 			next();
 		}).catch((error) => {
 			logger.warn({
@@ -127,11 +155,15 @@ export function installMonitoringNamespace(
 	const select = async (socket: Socket, requested: number | null) => {
 		const generation = ++socket.data.generation;
 		const previousClient = socket.data.clientId as number | null;
-		if (previousClient) selections.remove(socket.data.sessionId, previousClient);
+		if (previousClient) selections.remove(socket.data.sessionId, socket.data.tabId);
 		socket.data.clientId = null;
 		socket.data.pendingClientId = requested;
-		const current = await authenticateSession(sessions, socket.data.token);
-		if (!current) { stop(socket, "session_expired"); return; }
+		const currentAuthentication = await authenticateSessionResult(sessions, socket.data.token);
+		if (!currentAuthentication.authenticated) {
+			stop(socket, sessionFailureToSocketReason(currentAuthentication.reason));
+			return;
+		}
+		const current = currentAuthentication.identity;
 		if (!socket.connected || generation !== socket.data.generation) return;
 		const clientId = current.role === "user" ? current.clientId : requested;
 		if (!clientId || !Number.isSafeInteger(clientId) || clientId < 1 ||
@@ -144,8 +176,12 @@ export function installMonitoringNamespace(
 			"SELECT id FROM clients WHERE id = ? AND status = 'active'", [clientId]
 		);
 		await engine.waitForIdle();
-		const revalidated = await authenticateSession(sessions, socket.data.token);
-		if (!revalidated) { stop(socket, "session_expired"); return; }
+		const revalidatedAuthentication = await authenticateSessionResult(sessions, socket.data.token);
+		if (!revalidatedAuthentication.authenticated) {
+			stop(socket, sessionFailureToSocketReason(revalidatedAuthentication.reason));
+			return;
+		}
+		const revalidated = revalidatedAuthentication.identity;
 		if (!socket.connected || generation !== socket.data.generation) return;
 		if (!clients.length || !engine.isReady() ||
 			(revalidated.role === "user" && revalidated.clientId !== clientId)) {
@@ -156,8 +192,15 @@ export function installMonitoringNamespace(
 		socket.data.identity = revalidated;
 		socket.data.clientId = clientId;
 		socket.data.pendingClientId = null;
-		if (revalidated.role === "super_admin") selections.add(socket.data.sessionId, clientId);
-		socket.emit("existing-alerts", engine.snapshot(clientId).map(withAudio));
+		if (revalidated.role === "super_admin") selections.add(socket.data.sessionId, socket.data.tabId, clientId);
+		const snapshot = await Promise.all(engine.snapshot(clientId).map(async (event) =>
+			withAudio(
+				event,
+				!isEndCallType(event.callType) && await isAudioReady(event),
+			)
+		));
+		if (!socket.connected || generation !== socket.data.generation) return;
+		socket.emit("existing-alerts", snapshot);
 	};
 
 	namespace.on("connection", (socket) => {
@@ -179,7 +222,7 @@ export function installMonitoringNamespace(
 					socketId: socket.id,
 					clientId: Number(clientId),
 				}, "Monitoring client selection failed");
-				stop(socket, "session_expired");
+				reportTemporaryFailure(socket);
 			});
 		});
 		void (async () => {
@@ -189,11 +232,16 @@ export function installMonitoringNamespace(
 			);
 			const remaining = Number(rows[0]?.remaining_us ?? 0);
 			if (!socket.connected) return;
+			if (remaining > 0) {
+				expiryTimer = setTimeout(() => stop(socket, "session_expired"), Math.ceil(remaining / 1000));
+			}
+			const currentAuthentication = await authenticateSessionResult(sessions, socket.data.token);
+			if (!currentAuthentication.authenticated) {
+				stop(socket, sessionFailureToSocketReason(currentAuthentication.reason));
+				return;
+			}
 			if (remaining <= 0) { stop(socket, "session_expired"); return; }
-			expiryTimer = setTimeout(() => stop(socket, "session_expired"), Math.ceil(remaining / 1000));
-			const current = await authenticateSession(sessions, socket.data.token);
-			if (!current) { stop(socket, "session_expired"); return; }
-			if (current.role === "user") await select(socket, null);
+			if (currentAuthentication.identity.role === "user") await select(socket, null);
 		})().catch((error) => {
 			logger.error({
 				...errorContext(error),
@@ -201,7 +249,7 @@ export function installMonitoringNamespace(
 				operation: "monitoring_connection",
 				socketId: socket.id,
 			}, "Monitoring initialization failed");
-			stop(socket, "session_expired");
+			reportTemporaryFailure(socket);
 		});
 	});
 
@@ -215,7 +263,7 @@ export function installMonitoringNamespace(
 		for (const socket of namespace.sockets.values()) {
 			if (socket.data.identity.clientId === id) stop(socket, "client_inactive");
 			else if (socket.data.clientId === id || socket.data.pendingClientId === id) {
-				if (socket.data.sessionId) selections.remove(socket.data.sessionId, id);
+				if (socket.data.sessionId && socket.data.tabId) selections.remove(socket.data.sessionId, socket.data.tabId);
 				socket.data.generation++;
 				socket.data.clientId = null;
 				socket.data.pendingClientId = null;
@@ -234,7 +282,14 @@ export function installMonitoringNamespace(
 		notifyReset: (clientId: number) => deliverToClient(clientId, (socket) => socket.emit("reset-alerts")),
 		/** Deliver a generated audio notification to the authorized tenant only. */
 		notifyAudioReady: (clientId: number, alert: NcbEspData & { client_code?: string | null }) =>
-			deliverToClient(clientId, (socket) => socket.emit("alert-audio-ready", withAudio(alert))),
+			deliverToClient(clientId, (socket) => socket.emit("alert-audio-ready", withAudio(alert, true))),
+		/** Deliver an audio operational error to the authorized tenant only. */
+		notifyAudioError: (clientId: number, message: ServerErrorPayload) =>
+			deliverToClient(clientId, (socket) => socket.emit("server-error", {
+				success: false,
+				message,
+				time: new Date(),
+			})),
 		dispose: () => {
 			unsubscribe();
 			sessionEvents.off("session-revoked", bySession);

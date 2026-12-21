@@ -6,8 +6,8 @@ import TodayCounts from "./TodayCounts";
 import WeeklyChart from "./WeeklyChart";
 import AudioLockedState from "./AudioLockedState";
 import { WeeklyReportResponse } from "../types";
-import { frontendEnvironment } from "../config/environment";
-import { readResponseError, requestErrorMessage } from "../api/errorResponse";
+import { requestErrorMessage } from "../api/errorResponse";
+import { apiRequest } from "../api/client";
 
 const DashBoard = () => {
 	const [graphData, setGraphData] = useState<WeeklyReportResponse>({} as WeeklyReportResponse);
@@ -19,17 +19,9 @@ const DashBoard = () => {
 
 	useEffect(() => {
 		const fetchData = async () => {
-			const BASE_URL = frontendEnvironment.serverAppUrl;
-
 			try {
 				setLoading(true);
-				const res = await fetch(`${BASE_URL}/api/weekly/report`);
-
-				if (!res.ok) {
-					throw await readResponseError(res, "Unable to load the dashboard report.");
-				}
-
-				const data: WeeklyReportResponse = await res?.json();
+				const data = await apiRequest<WeeklyReportResponse>("/api/weekly/report");
 
 				setGraphData(data);
 				setData(data);

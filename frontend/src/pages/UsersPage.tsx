@@ -2,39 +2,26 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlusOutlined } from "@ant-design/icons";
 import { Building2, CalendarDays, ChevronDown, Eye, KeyRound, LogOut, Mail, MoreHorizontal, Pencil, Power, Shield, UserCheck, UserRound, Users } from "lucide-react";
-import { Alert, App, Avatar, Button, Card, Col, Descriptions, Dropdown, Form, Input, Modal, Row, Select, Space, Table, Tag, Typography } from "antd";
+import { Alert, App, Avatar, Button, Card, Descriptions, Dropdown, Form, Input, Modal, Select, Space, Table, Tag, Typography } from "antd";
 import CurovoxStatusBadge from "../components/CurovoxStatusBadge";
 import { useSession } from "../context/SessionContext";
+import { apiRequest, ApiError } from "../api/client";
+import AdminSummaryCards from "../components/AdminSummaryCards";
+import type { AdminClientOption, AdminStatus, AdminUser, AdminUserListResponse, ResetPermission } from "../types/admin";
 
-type Status = "active" | "inactive";
-type Permission = "allowed" | "blocked";
-type User = {
-	id: number; name: string; email: string; clientId: number; clientCode: string; clientName: string;
-	resetPermission: Permission; status: Status; online: boolean; createdAt: string; updatedAt: string;
-};
-type UserList = {
-	users: User[]; total: number;
-	summary: { totalUsers: number; activeUsers: number; inactiveUsers: number; onlineUsers: number };
-};
-type ClientOption = { id: number; clientCode: string; clientName: string };
-type UserFields = { clientId: number; name: string; email: string; password?: string; confirmPassword?: string; resetPermission: Permission; status: Status };
+type UserFields = { clientId: number; name: string; email: string; password?: string; confirmPassword?: string; resetPermission: ResetPermission; status: AdminStatus };
 type PasswordFields = { password: string; confirmPassword: string };
-type Change = { kind: "create" | "edit" | "status" | "password" | "logout"; id?: number; body: object };
+type Change =
+	| { kind: "create"; body: UserFields }
+	| { kind: "edit"; id: number; body: Pick<UserFields, "name" | "email" | "resetPermission"> & Partial<Pick<UserFields, "status">> }
+	| { kind: "status"; id: number; body: { status: AdminStatus } }
+	| { kind: "password"; id: number; body: PasswordFields }
+	| { kind: "logout"; id: number; body: Record<string, never> };
+const userFieldNames = ["clientId", "name", "email", "password", "confirmPassword", "resetPermission", "status"] as const;
+type UserFieldName = typeof userFieldNames[number];
 
-class UserRequestError extends Error {
-	constructor(message: string, readonly status: number, readonly field?: string, readonly issues?: { path: (string | number)[]; message: string }[]) { super(message); }
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-	const csrf = document.cookie.split("; ").find((part) => part.startsWith("curovox_csrf="))?.slice("curovox_csrf=".length);
-	const response = await fetch(url, {
-		credentials: "include", ...init,
-		headers: { ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": decodeURIComponent(csrf) } : {}), ...init?.headers },
-	});
-	if (response.status === 401) window.dispatchEvent(new Event("curovox:session-ended"));
-	const data = await response.json() as { message?: string; field?: string; issues?: { path: (string | number)[]; message: string }[] };
-	if (!response.ok) throw new UserRequestError(data.message ?? "Unable to complete the request.", response.status, data.field, data.issues);
-	return data as T;
+function isUserFieldName(value: string): value is UserFieldName {
+	return userFieldNames.includes(value as UserFieldName);
 }
 
 function initials(name: string) {
@@ -63,52 +50,59 @@ export default function UsersPage() {
 	const [permission, setPermission] = useState("");
 	const [presence, setPresence] = useState("");
 	const [page, setPage] = useState(1);
-	const [editing, setEditing] = useState<User | null>(null);
-	const [details, setDetails] = useState<User | null>(null);
+	const [editing, setEditing] = useState<AdminUser | null>(null);
+	const [details, setDetails] = useState<AdminUser | null>(null);
 	const [formOpen, setFormOpen] = useState(false);
-	const [passwordUser, setPasswordUser] = useState<User | null>(null);
-	const [logoutUser, setLogoutUser] = useState<User | null>(null);
-	const [statusChange, setStatusChange] = useState<{ user: User; status: Status; fields?: UserFields } | null>(null);
+	const [passwordUser, setPasswordUser] = useState<AdminUser | null>(null);
+	const [logoutUser, setLogoutUser] = useState<AdminUser | null>(null);
+	const [statusChange, setStatusChange] = useState<{ user: AdminUser; status: AdminStatus; fields?: UserFields } | null>(null);
 	const [form] = Form.useForm<UserFields>();
 	const [passwordForm] = Form.useForm<PasswordFields>();
 	const query = useQuery({
 		queryKey: ["users", search, clientId, status, permission, presence, page],
-		queryFn: () => request<UserList>(`/api/admin/users?${new URLSearchParams({ search, clientId, status, permission, presence, page: String(page), pageSize: "10" })}`),
+		queryFn: () => apiRequest<AdminUserListResponse>(`/api/admin/users?${new URLSearchParams({ search, clientId, status, permission, presence, page: String(page), pageSize: "10" })}`),
 		retry: false,
 	});
 	const clients = useQuery({
 		queryKey: ["user-clients"],
-		queryFn: () => request<{ clients: ClientOption[] }>("/api/admin/users/clients"),
+		queryFn: () => apiRequest<{ clients: AdminClientOption[] }>("/api/admin/users/clients"),
 		retry: false,
 	});
 	const filterClients = useQuery({
 		queryKey: ["user-clients", "all"],
-		queryFn: () => request<{ clients: ClientOption[] }>("/api/admin/users/clients?all=true"),
+		queryFn: () => apiRequest<{ clients: AdminClientOption[] }>("/api/admin/users/clients?all=true"),
 		retry: false,
 	});
 	const detailsQuery = useQuery({
 		queryKey: ["users", "detail", details?.id],
-		queryFn: () => request<{ user: User }>(`/api/admin/users/${details!.id}`),
+		queryFn: () => apiRequest<{ user: AdminUser }>(`/api/admin/users/${details!.id}`),
 		enabled: !!details,
 		retry: false,
 	});
 	const mutation = useMutation({
-		mutationFn: ({ kind, id, body }: Change) => {
-			const suffix = kind === "create" ? "" : kind === "edit" ? `/${id}` :
-				kind === "password" ? `/${id}/password` : kind === "logout" ? `/${id}/force-logout` : `/${id}/status`;
-			return request(`/api/admin/users${suffix}`, { method: kind === "edit" ? "PUT" : kind === "status" ? "PATCH" : "POST", body: JSON.stringify(body) });
+		mutationFn: (change: Change) => {
+			if (change.kind === "create") {
+				return apiRequest("/api/admin/users", { method: "POST", body: JSON.stringify(change.body) });
+			}
+			const suffix = change.kind === "edit" ? `/${change.id}` :
+				change.kind === "password" ? `/${change.id}/password` :
+				change.kind === "logout" ? `/${change.id}/force-logout` : `/${change.id}/status`;
+			const method = change.kind === "edit" ? "PUT" : change.kind === "status" ? "PATCH" : "POST";
+			return apiRequest(`/api/admin/users${suffix}`, { method, body: JSON.stringify(change.body) });
 		},
 		onSuccess: async (_data, change) => {
-			const title = change.kind === "create" ? "User created successfully." : change.kind === "edit" ? "User updated successfully." :
-				change.kind === "password" ? "Password reset successfully." : change.kind === "logout" ? "User sessions revoked." :
-				(change.body as { status: Status }).status === "active" ? "User activated successfully." : "User deactivated successfully.";
+			const title = change.kind === "create" ? "User created successfully."
+				: change.kind === "edit" ? "User updated successfully."
+				: change.kind === "password" ? "Password reset successfully."
+				: change.kind === "logout" ? "User sessions revoked."
+				: change.body.status === "active" ? "User activated successfully." : "User deactivated successfully.";
 			notification.success({ key: "user-operation", title, placement: "topRight", duration: 3, role: "status" });
 			setFormOpen(false); setPasswordUser(null); setLogoutUser(null); setStatusChange(null);
 			form.resetFields(); passwordForm.resetFields();
 			await Promise.all(["users", "clients", "dashboard"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
 		},
 		onError: (error, change) => {
-			if (error instanceof UserRequestError) {
+			if (error instanceof ApiError) {
 				const errors = error.issues?.filter((issue) => issue.path.length === 1)
 					.map((issue) => ({ name: String(issue.path[0]), errors: [issue.message] })) ?? [];
 				if (error.field) errors.push({ name: error.field, errors: [error.message] });
@@ -117,8 +111,8 @@ export default function UsersPage() {
 						passwordForm.setFields([{ name: item.name, errors: item.errors }]);
 					}
 				} else {
-					for (const item of errors) if (["clientId", "name", "email", "password", "confirmPassword", "resetPermission", "status"].includes(item.name)) {
-						form.setFields([{ name: item.name as keyof UserFields, errors: item.errors }]);
+					for (const item of errors) if (isUserFieldName(item.name)) {
+						form.setFields([{ name: item.name, errors: item.errors }]);
 					}
 				}
 			}
@@ -126,10 +120,10 @@ export default function UsersPage() {
 		},
 	});
 	useEffect(() => {
-		if ([query.error, clients.error, filterClients.error, detailsQuery.error, mutation.error].some((error) => error instanceof UserRequestError && error.status === 401)) clearSession();
+		if ([query.error, clients.error, filterClients.error, detailsQuery.error, mutation.error].some((error) => error instanceof ApiError && error.status === 401)) clearSession();
 	}, [query.error, clients.error, filterClients.error, detailsQuery.error, mutation.error, clearSession]);
 
-	const openForm = (user: User | null) => {
+	const openForm = (user: AdminUser | null) => {
 		setEditing(user); mutation.reset(); form.resetFields();
 		form.setFieldsValue(user ? { ...user } : { resetPermission: "blocked", status: "active" });
 		setFormOpen(true);
@@ -143,10 +137,10 @@ export default function UsersPage() {
 		else mutation.mutate({ kind: "create", body: fields });
 	};
 	const cards = [
-		{ label: "Total Users", value: query.data?.summary.totalUsers, tone: "primary" },
-		{ label: "Active Users", value: query.data?.summary.activeUsers, tone: "success" },
-		{ label: "Inactive Users", value: query.data?.summary.inactiveUsers, tone: "warning" },
-		{ label: "Online Users", value: query.data?.summary.onlineUsers, tone: "purple" },
+		{ label: "Total Users", value: query.data?.summary?.totalUsers, tone: "primary" },
+		{ label: "Active Users", value: query.data?.summary?.activeUsers, tone: "success" },
+		{ label: "Inactive Users", value: query.data?.summary?.inactiveUsers, tone: "warning" },
+		{ label: "Online Users", value: query.data?.summary?.onlineUsers, tone: "purple" },
 	];
 	const clientOptions = clients.data?.clients.map((client) => ({ value: client.id, label: `${client.clientCode} — ${client.clientName}` })) ?? [];
 	const filterClientOptions = filterClients.data?.clients.map((client) => ({ value: String(client.id), label: `${client.clientCode} — ${client.clientName}` })) ?? [];
@@ -157,11 +151,7 @@ export default function UsersPage() {
 		{query.isError && <Alert type="error" showIcon message={query.error.message} />}
 		{clients.isError && <Alert type="error" showIcon message={clients.error.message} />}
 		{filterClients.isError && <Alert type="error" showIcon message={filterClients.error.message} />}
-		<Row gutter={[16, 16]}>{cards.map((card) => <Col xs={24} sm={12} xl={6} key={card.label}>
-			<Card className={`admin-stat-card admin-stat-${card.tone}`} loading={query.isLoading}>
-				<div className="admin-stat-content"><span className="admin-stat-icon" aria-hidden="true"><Users size={24} /></span>
-					<div><div className="admin-stat-title">{card.label}</div><strong className="admin-stat-value">{card.value ?? 0}</strong></div></div>
-			</Card></Col>)}</Row>
+		<AdminSummaryCards cards={cards.map((card) => ({ ...card, icon: <Users size={24} /> }))} loading={query.isLoading} xlSpan={6} />
 		<Card title="User Overview" className="admin-table-card" extra={<Space wrap>
 			<Input.Search aria-label="Search users" placeholder="Search users" allowClear onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
 			<Select aria-label="Filter by client" value={clientId} onChange={(value) => { setClientId(value); setPage(1); }}
@@ -173,15 +163,15 @@ export default function UsersPage() {
 			<Select aria-label="Filter reset permission" value={permission} onChange={(value) => { setPermission(value); setPage(1); }}
 				options={[{ value: "", label: "All permissions" }, { value: "allowed", label: "Allowed" }, { value: "blocked", label: "Blocked" }]} />
 		</Space>}>
-			<Table<User> rowKey="id" loading={query.isLoading} dataSource={query.data?.users ?? []} scroll={{ x: 1250 }}
+			<Table<AdminUser> rowKey="id" loading={query.isLoading} dataSource={query.data?.users ?? []} scroll={{ x: 1250 }}
 				pagination={{ current: page, total: query.data?.total ?? 0, pageSize: 10, onChange: setPage, showSizeChanger: false }}
 				columns={[
 					{ title: "Name", dataIndex: "name", render: (name: string) => <Space><Avatar size="small">{initials(name)}</Avatar>{name}</Space> },
 					{ title: "Email", dataIndex: "email" }, { title: "Client Code", dataIndex: "clientCode" }, { title: "Client Name", dataIndex: "clientName" },
-					{ title: "Reset Permission", dataIndex: "resetPermission", render: (value: Permission) => <Indicator tone={value} label={value === "allowed" ? "Allowed" : "Blocked"} /> },
-					{ title: "Account Status", dataIndex: "status", render: (value: Status) => <CurovoxStatusBadge status={value} /> },
+					{ title: "Reset Permission", dataIndex: "resetPermission", render: (value: ResetPermission) => <Indicator tone={value} label={value === "allowed" ? "Allowed" : "Blocked"} /> },
+					{ title: "Account Status", dataIndex: "status", render: (value: AdminStatus) => <CurovoxStatusBadge status={value} /> },
 					{ title: "Presence", dataIndex: "online", render: (value: boolean) => <Indicator tone={value ? "online" : "offline"} label={value ? "Online" : "Offline"} /> },
-					{ title: "Actions", render: (_: unknown, user: User) => <Space>
+					{ title: "Actions", render: (_: unknown, user: AdminUser) => <Space>
 						<Button size="small" className="curovox-action curovox-action-primary" icon={<Eye size={14} />} onClick={() => setDetails(user)}>View Details</Button>
 						<Button size="small" className="curovox-action curovox-action-warning" icon={<Pencil size={14} />} onClick={() => openForm(user)}>Edit</Button>
 						<Dropdown autoFocus trigger={["click"]} menu={{ items: [

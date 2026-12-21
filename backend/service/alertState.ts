@@ -1,5 +1,6 @@
 import { ActiveAlert, AlertData, NcbEspRow } from "../types";
 import { generateAudioFilename } from "./ttsService";
+import { eventIdentity } from "./eventIdentity";
 
 const END_CALL_TYPES = new Set(["cancel", "acknowledged", "reset"]);
 
@@ -17,10 +18,7 @@ export function isSameAlertSource(
 	alert: Pick<ActiveAlert, "room" | "device_type">,
 	row: Pick<NcbEspRow, "room" | "device_type">
 ): boolean {
-	return (
-		alert.room === row.room &&
-		alert.device_type.toLowerCase() === row.device_type.toLowerCase()
-	);
+	return eventIdentity(alert as ActiveAlert) === eventIdentity(row as NcbEspRow);
 }
 
 export function toAlertData(row: NcbEspRow): AlertData {

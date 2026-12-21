@@ -6,33 +6,33 @@
  * scope is derived from the session identity.
  */
 export class MonitoringSelectionStore {
-	private readonly bySession = new Map<string, Set<number>>();
+	private readonly bySession = new Map<string, Map<string, number>>();
 
-	add(sessionId: string, clientId: number): void {
-		let clients = this.bySession.get(sessionId);
-		if (!clients) {
-			clients = new Set();
-			this.bySession.set(sessionId, clients);
+	add(sessionId: string, tabId: string, clientId: number): void {
+		let tabs = this.bySession.get(sessionId);
+		if (!tabs) {
+			tabs = new Map();
+			this.bySession.set(sessionId, tabs);
 		}
-		clients.add(clientId);
+		tabs.set(tabId, clientId);
 	}
 
-	remove(sessionId: string, clientId: number): void {
-		const clients = this.bySession.get(sessionId);
-		if (!clients) return;
-		clients.delete(clientId);
-		if (clients.size === 0) this.bySession.delete(sessionId);
+	remove(sessionId: string, tabId: string): void {
+		const tabs = this.bySession.get(sessionId);
+		if (!tabs) return;
+		tabs.delete(tabId);
+		if (tabs.size === 0) this.bySession.delete(sessionId);
 	}
 
 	clear(sessionId: string): void {
 		this.bySession.delete(sessionId);
 	}
 
-	has(sessionId: string, clientId: number): boolean {
-		return this.bySession.get(sessionId)?.has(clientId) ?? false;
+	has(sessionId: string, tabId: string, clientId: number): boolean {
+		return this.bySession.get(sessionId)?.get(tabId) === clientId;
 	}
 
 	clientIds(sessionId: string): number[] {
-		return [...(this.bySession.get(sessionId) ?? [])];
+		return [...new Set(this.bySession.get(sessionId)?.values() ?? [])];
 	}
 }

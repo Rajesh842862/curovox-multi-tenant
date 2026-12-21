@@ -7,7 +7,7 @@ import {
 	isCurrentSessionGeneration,
 	type SessionEndedDetail,
 } from "./sessionLifecycle";
-import { readResponseError } from "../api/errorResponse";
+import { apiRequest, ApiError } from "../api/client";
 
 export const SessionProvider = ({ children }: { children: React.ReactNode }) => {
 	const [expiresAt, setExpiresAt] = useState<Date | null>(null);
@@ -32,25 +32,20 @@ export const SessionProvider = ({ children }: { children: React.ReactNode }) => 
 
 	useEffect(() => {
 		let cancelled = false;
-		void fetch("/api/auth/me", { credentials: "include" })
-			.then(async (response) => {
-				if (response.status === 401) {
-					setSessionRestoreError(null);
-					return null;
-				}
-				if (!response.ok) throw await readResponseError(response, "Unable to restore your session.");
-				const payload = await response.json() as { identity?: AuthenticatedIdentity };
+		void apiRequest<{ identity?: AuthenticatedIdentity }>("/api/auth/me")
+			.then((payload) => {
 				if (!payload.identity) throw new Error("Unable to restore your session.");
 				setSessionRestoreError(null);
-				return payload.identity;
+				return payload;
 			})
-			.then((restoredIdentity) => {
-				if (!cancelled) setIdentity(restoredIdentity);
+			.then((payload) => {
+				if (!cancelled) setIdentity(payload.identity ?? null);
 			})
-			.catch(() => {
+			.catch((error: unknown) => {
 				if (!cancelled) {
+					if (error instanceof ApiError && error.status === 401) setSessionRestoreError(null);
+					else setSessionRestoreError("Unable to restore your session. Please try again.");
 					setIdentity(null);
-					setSessionRestoreError("Unable to restore your session. Please try again.");
 				}
 			})
 			.finally(() => {
@@ -67,33 +62,14 @@ export const SessionProvider = ({ children }: { children: React.ReactNode }) => 
 		password: string;
 		clientCode?: string;
 	}) => {
-		const response = await fetch("/api/auth/login", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			credentials: "include",
-			body: JSON.stringify(input),
-		});
-		if (!response.ok) {
-			const loginError = await readResponseError(response, "Unable to sign in.") as Error & {
-				status?: number;
-				retryAfter?: string | null;
-			};
-			if (response.status === 429) loginError.retryAfter = response.headers.get("Retry-After");
-			loginError.status = response.status;
-			throw loginError;
-		}
-		let payload: {
+		const payload = await apiRequest<{
 			identity?: AuthenticatedIdentity;
 			expiresAt?: string;
-		};
-		try {
-			payload = await response.json() as typeof payload;
-		} catch {
-			throw new Error("Unable to sign in.");
-		}
-		if (!response.ok || !payload.identity) {
-			throw new Error("Unable to sign in.");
-		}
+		}>("/api/auth/login", {
+			method: "POST",
+			body: JSON.stringify(input),
+		});
+		if (!payload.identity) throw new Error("Unable to sign in.");
 		const loginGeneration = advanceSessionGeneration();
 		if (!isCurrentSessionGeneration(loginGeneration)) throw new Error("Sign-in was superseded.");
 		setSessionEnded(false);
@@ -103,16 +79,7 @@ export const SessionProvider = ({ children }: { children: React.ReactNode }) => 
 	}, []);
 
 	const logout = useCallback(async () => {
-		const csrfCookie = document.cookie
-			.split("; ")
-			.find((cookie) => cookie.startsWith("curovox_csrf="))
-			?.split("=")[1];
-		const response = await fetch("/api/auth/logout", {
-			method: "POST",
-			headers: csrfCookie ? { "x-csrf-token": decodeURIComponent(csrfCookie) } : undefined,
-			credentials: "include",
-		});
-		if (!response.ok) throw new Error("Unable to logout.");
+		await apiRequest("/api/auth/logout", { method: "POST" });
 		const logoutGeneration = advanceSessionGeneration();
 		setIdentity(null);
 		setExpiresAt(null);

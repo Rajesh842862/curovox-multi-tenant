@@ -1,4 +1,5 @@
 import { NcbEspRow, ProcessedReport } from "../types";
+import { eventIdentity } from "../service/eventIdentity";
 
 interface ActiveCall {
 	sno: number;
@@ -31,18 +32,26 @@ const eventDateTime = (item: Pick<NcbEspRow, "date" | "time">): string => `${ite
 const hasMetadata = (value: unknown): boolean =>
 	value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim() !== "-";
 
-const reportGenerate = (data: NcbEspRow[]): ProcessedReport[] => {
+const reportGenerate = (
+	data: NcbEspRow[],
+	options: { alreadySorted?: boolean } = {},
+): ProcessedReport[] => {
 	const START_TYPES = ["calling", "emergency", "code blue"];
 	const END_TYPES = ["cancel", "acknowledged", "reset"];
 
-	const sorted = [...data].sort((a, b) => eventDateTime(a).localeCompare(eventDateTime(b)) || a.sno - b.sno);
+	// Report queries provide this exact order. Keep the defensive sort for any
+	// other caller, but avoid copying and sorting the complete historical result
+	// set when the database has already established the ordering.
+	const sorted = options.alreadySorted
+		? data
+		: [...data].sort((a, b) => eventDateTime(a).localeCompare(eventDateTime(b)) || a.sno - b.sno);
 
 	const result: ProcessedReport[] = [];
 	const activeCalls: Record<string, ActiveCall> = {};
 
 	for (let i = 0; i < sorted.length; i++) {
 		const item = sorted[i];
-		const key = `${item.room}_${item.device_type}`;
+		const key = eventIdentity(item);
 		const type = item.callType?.toLowerCase();
 		const itemDateTime = eventDateTime(item);
 

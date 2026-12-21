@@ -17,6 +17,7 @@ export interface Alert {
 	name: string;
 	designation: string;
 	audio: string;
+	audioReady?: boolean;
 	order?: number;
 }
 

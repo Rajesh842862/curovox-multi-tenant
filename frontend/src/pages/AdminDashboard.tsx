@@ -1,6 +1,7 @@
 import { TeamOutlined, WarningOutlined, ApartmentOutlined } from "@ant-design/icons";
 import { Alert, Card, Col, Empty, Input, Row, Skeleton, Table, Typography } from "antd";
 import CurovoxStatusBadge from "../components/CurovoxStatusBadge";
+import { apiRequest } from "../api/client";
 import { useEffect, useState } from "react";
 
 interface DashboardClient {
@@ -37,12 +38,8 @@ export default function AdminDashboard() {
 
 	useEffect(() => {
 		let cancelled = false;
-		void fetch("/api/admin/dashboard", { credentials: "include" })
-			.then(async (response) => {
-				const payload = await response.json() as DashboardPayload & { message?: string };
-				if (!response.ok) throw new Error(payload.message ?? "Unable to load dashboard data.");
-				return payload;
-			})
+		const controller = new AbortController();
+		void apiRequest<DashboardPayload>("/api/admin/dashboard", { signal: controller.signal })
 			.then((payload) => {
 				if (!cancelled) setData(payload);
 			})
@@ -54,6 +51,7 @@ export default function AdminDashboard() {
 			});
 		return () => {
 			cancelled = true;
+			controller.abort();
 		};
 	}, []);
 

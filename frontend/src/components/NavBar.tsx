@@ -11,6 +11,7 @@ import ResetConfirmModal from "./ResetConfirmModal";
 import ThemeToggle from "./ThemeToggle";
 import useTheme from "../context/Theme/useTheme";
 import { useSession } from "../context/SessionContext";
+import { apiRequest } from "../api/client";
 import { getLoginPath } from "../auth/loginRoutes";
 
 interface NavBarProps {
@@ -73,13 +74,9 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
     const controller = new AbortController();
     setProfileLoading(true);
     setProfileError("");
-    void fetch("/api/auth/profile", { credentials: "include", signal: controller.signal })
-      .then(async (response) => {
-        const payload = await response.json() as {
-          profile?: { email: string; clientName: string | null; clientCode: string | null };
-          message?: string;
-        };
-        if (!response.ok || !payload.profile) throw new Error(payload.message ?? "Profile unavailable.");
+    void apiRequest<{ profile?: { email: string; clientName: string | null; clientCode: string | null } }>("/api/auth/profile", { signal: controller.signal })
+      .then((payload) => {
+        if (!payload.profile) throw new Error("Profile unavailable.");
         setProfile(payload.profile);
       })
       .catch((error: unknown) => {

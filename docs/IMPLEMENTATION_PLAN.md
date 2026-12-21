@@ -17,6 +17,81 @@ Historical phase entries retain their original checkpoint wording and limitation
 - `AGENTS.md` is a repository instruction file and is intended to be included in the release. Local credentials, `.env` files, `credential.md`, `opencode.json`, runtime caches, generated audio, logs, build output, and browser artifacts remain excluded.
 - The current root `README.md` is the operational starting point for future sessions; the three project documents remain the authoritative requirements and implementation-history references.
 
+## Phase 1 — Logic correction
+
+**Status:** Implemented and verified; awaiting explicit phase approval before Phase 2.
+
+**Changed files:**
+
+- `backend/service/eventIdentity.ts`
+- `backend/service/alertState.ts`
+- `backend/service/tenantAlertState.ts`
+- `backend/utils/reportGenerate.ts`
+- `backend/reporting/reportDates.ts`
+- `backend/controllers/reportController.ts`
+- `backend/session/monitoringSelection.ts`
+- `backend/session/monitoringNamespace.ts`
+- `backend/routes/resetRoute.ts`
+- `backend/service/tenantMonitoringEngine.ts`
+- `frontend/src/context/AlertProvider.tsx`
+
+**Completed corrections:**
+
+- Unified physical event identity across live alert state, tenant state, and report pairing using room, floor, tower, location, place type, and case-insensitive device type.
+- Report queries now include historical context through the requested end date, allowing calls raised before the selected start date to pair with their later cancel, acknowledgement, or reset event.
+- Report date validation now rejects impossible calendar dates as well as reversed ranges.
+- Super Admin monitoring selection is bound to a browser-tab identifier rather than only the authenticated session, preventing one tab from authorizing another tab's reset.
+- Reset authorization is checked initially and again at the serialized engine boundary; stale frontend reset responses cannot clear alerts after the selected client changes.
+- Socket and reset tab identifiers are validated and are never treated as tenant authorization by themselves; server-side session, role, active-client, and selection checks remain authoritative.
+
+**Verification:**
+
+- Backend typecheck: passed.
+- Backend build: passed.
+- Frontend TypeScript check: passed.
+- Frontend lint: passed with the existing TanStack Virtual incompatible-library warning.
+- Frontend production build: passed after the final reset-generation guard.
+- Backend `npm test`: no test files found, exit code 1; this remains the explicitly accepted repository limitation.
+- No database records, schema, credentials, packages, UI layout, or live alert data were changed. No screenshots were required because the corrections do not change visible layout or theme behavior.
+
+**Known limitation:** Cross-date report correctness now reads all tenant events through the requested end date before applying report filtering. Phase 2 will optimize this query and add report-processing limits without changing the corrected pairing semantics.
+
+**Next objective:** Phase 2 performance review—database query optimization, polling optimization, report processing limits, and read-only schema verification.
+
+## Phase 2 performance optimization checkpoint
+
+**Status:** Approved implementation complete; awaiting manual testing confirmation.
+
+**Implemented scope:**
+
+- Batch active-client resolution for tenant event polling and startup replay using database-side client-code comparison, with no persistent authorization cache.
+- Explicit report column projection for historical and weekly reports.
+- Optional ordered report-processing path that preserves the defensive sort for other callers while avoiding redundant copying and sorting for database-ordered report queries.
+- Removed the redundant reset-route client lookup. Active-client status is now revalidated with `FOR UPDATE` inside the serialized engine reset transaction before any reset rows are inserted or state is cleared.
+
+**Changed files:**
+
+- `backend/clients/activeClientResolver.ts`
+- `backend/service/tenantEventProcessor.ts`
+- `backend/service/tenantMonitoringEngine.ts`
+- `backend/service/tenantReplay.ts`
+- `backend/controllers/reportController.ts`
+- `backend/controllers/weeklyReportController.ts`
+- `backend/utils/reportGenerate.ts`
+- `backend/routes/resetRoute.ts`
+- `backend/server.ts`
+
+**Verification:**
+
+- Backend typecheck/build: passed.
+- Frontend TypeScript/lint/build: passed; lint retains the existing TanStack Virtual warning.
+- Backend `npm test`: no test files found, exit code 1; no automated test files were created.
+- Batch resolver smoke verification: one SQL execution for multiple event codes; active and unmatched results preserved.
+- Report smoke verification: defensive sorting and database-ordered processing produced identical pairing, duration, and status output.
+- Database structure and records were not modified. No socket authorization frequency or polling exclusive queue changes were made.
+
+**Remaining limitation:** Authenticated two-tab, isolated load, and concurrency testing remain pending. Manual regression confirmation is required before this checkpoint can be marked complete.
+
 ## Client Login slider enhancement
 
 **Status:** Implemented and browser-verified; retained in the current source as an approved Client Login surface.
@@ -1112,8 +1187,102 @@ No fabricated database latency, alert polling, TTS, CPU, memory, or React-render
 - Frontend and backend dependency vulnerabilities remain documented. React Router, Socket.IO/Engine.IO/`ws`, ESLint tooling, and Kokoro/Transformers/Sharp remediation require a separate package-change decision.
 - TanStack Virtual remains compatible at runtime but emits the existing React Compiler warning.
 - Genuine audible output, independently induced autoplay denial, and saved browser password-manager autofill cannot be proven by this environment.
+
+## Phase 3 — Reliability and error handling implementation
+
+**Status:** COMPLETED — approved by user on 2026-12-19; protected scenarios remain pending
+
+### Step 1 — Session classification and cookie safety
+
+- Added classified internal session-authentication outcomes while retaining the existing generic `authenticateSession()` compatibility wrapper and generic HTTP 401 responses.
+- Added safe backend cookie parsing and a shared frontend cookie reader. Malformed percent-encoded values are ignored and continue through fail-closed authentication/CSRF checks.
+- Changed files: `backend/session/session.types.ts`, `backend/session/sessionRepository.ts`, `backend/session/sessionService.ts`, `backend/session/sessionMiddleware.ts`, `frontend/src/api/cookies.ts`, `frontend/src/context/SessionProvider.tsx`, `frontend/src/context/AlertProvider.tsx`, `frontend/src/pages/ClientsPage.tsx`, `frontend/src/pages/UsersPage.tsx`.
+- Verification: backend typecheck/build passed; frontend typecheck passed; malformed-cookie smoke check confirmed malformed session input is ignored while a valid CSRF cookie remains readable.
+
+### Step 2 — Socket reliability
+
+- Socket validation now maps verified expiry, revocation, inactive-user, inactive-client, and invalid-session outcomes to explicit session reasons.
+- Database/dependency exceptions during monitoring and presence revalidation emit temporary-unavailable events instead of falsely logging users out. Protected delivery remains blocked until authorization succeeds again.
+- Added controlled two-second reconnect/revalidation handling in monitoring and presence clients. Existing tab-specific Super Admin selection, audio readiness, generation guards, and authorization frequency were preserved.
+- Changed files: `backend/session/monitoringNamespace.ts`, `backend/session/presence.ts`, `frontend/src/context/AlertProvider.tsx`, `frontend/src/components/PresenceBridge.tsx`, `backend/session/sessionService.ts`.
+- Verification: backend typecheck/build passed; frontend typecheck passed. Runtime database-outage, reconnect-race, duplicate-alert/audio, and two-tab isolation tests remain pending in an approved isolated environment.
+
+### Step 3 — Health and readiness
+
+- Added `GET /health/live` returning a non-sensitive HTTP 200 liveness response.
+- Added `GET /health/ready`, returning only `ready/not_ready`; it returns HTTP 503 until database connection, schema verification, tenant-engine initialization, successful polling, and non-shutdown state are all satisfied.
+- The existing root endpoint and schema remain unchanged; no automatic schema modification was added.
+- Changed file: `backend/server.ts`.
+- Verification: backend typecheck/build passed. Runtime startup/outage/recovery status-transition checks remain pending.
+
+### Step 4 — Common frontend API client
+
+- Added `frontend/src/api/client.ts` to centralize configured API-origin resolution, credentials, CSRF headers, timeout, cancellation, structured error classification, and `Retry-After` preservation.
+- Migrated session restore/login/logout, reset, reports, dashboard, management pages, Unknown Events, profile, presence refresh, and Super Admin client loading to the common client.
+- No automatic retries were added; reset and other non-idempotent mutations remain single-attempt requests.
+- Changed files: `frontend/src/api/client.ts` plus the migrated consumers listed above.
+- Verification: frontend typecheck passed; lint passed with the existing TanStack Virtual warning; production build passed; backend typecheck/build passed; backend test command still reports no test files found and no test files were created.
+
+### Phase 3 remaining verification and approval
+
+- Protected alert, audio, reset, database-failure, expiry, revocation, and client-deactivation scenarios remain pending and are not marked passed.
+- Static verification and safe GUI regression passed with screenshots and network/console evidence. No schema, index, credential, package, polling queue, or socket authorization-frequency changes were made.
+- Phase 4 investigation is authorized, but Phase 4 implementation remains unapproved.
+
+### Phase 3 isolated regression evidence
+
+- Created a pre-test database backup at `C:\Users\Rajesh Kumar\AppData\Local\Temp\opencode\curovox_multi_tenant_phase3_pre_integration.sql` before runtime checks.
+- Baseline and post-check table counts matched exactly: `clients` 3, `users` 3, `user_sessions` 95, and `ncb_esp` 157. No rows were inserted, updated, deleted, or replayed.
+- `GET /health/live` returned HTTP 200 with `{"success":true,"status":"live"}`.
+- `GET /health/ready` returned HTTP 200 with coarse `ready` status while the local service was operational.
+- The compatibility root endpoint returned HTTP 200 with `{"success":true}`.
+- A malformed percent-encoded HTTP session cookie returned HTTP 401 rather than an uncaught server error. A malformed Socket.IO session cookie received `Unauthorized` during handshake.
+- Playwright opened the real application entry page at `/login`; the existing Client Code, Email Address, Password, and Sign In controls were present. The only console error was the expected unauthenticated `/api/auth/me` 401.
+- No authenticated credentials, session fixtures, live alert actions, reset actions, audio generation, schema changes, package changes, or dependency changes were used during this smoke pass.
+
+**Remaining manual/runtime limitation:** protected alert/audio/reset mutations, temporary database outage recovery, and session revocation/inactive-client transitions remain pending. They are carried forward into Phase 4 audio verification and Phase 6 final reliability verification.
+
+### Phase 3 visible GUI regression evidence
+
+**Verification date:** 2026-12-19  
+**Browser:** Playwright visible browser against the existing `http://localhost:5173/` application; no second application instance was started.
+
+| Screen/module | GUI actions | Result | Evidence |
+|---|---|---|---|
+| Client Login | Opened `/login`, entered the approved temporary Client User credentials through visible fields, clicked Sign In | **PASS** — redirected to Live Monitor; `CONNECTED` and `NO ACTIVE ALERTS` rendered | `phase3-gui-client-login-light-desktop.png` |
+| Super Admin Login | Logged out through the visible profile flow, opened `/super-admin`, entered the approved temporary Super Admin credentials, clicked Sign In | **PASS** — redirected to `/admin` | Browser snapshot and network `POST /api/auth/login` 200 |
+| Super Admin Dashboard | Used visible Sidebar Dashboard navigation | **PASS** — Dashboard cards and table rendered | Browser snapshot |
+| Clients management | Used visible Clients menu item | **PASS** — client summary/table rendered | `phase3-gui-super-admin-clients-light-desktop.png` |
+| Users management | Used visible Users menu item | **PASS** — user summary/table rendered | `phase3-gui-super-admin-users-light-desktop.png` |
+| Super Admin Live Monitor | Used visible Live Monitor menu item and opened the client selector | **PASS** — active-client list rendered; Reset Alerts stayed disabled with no active alerts | `phase3-gui-super-admin-live-monitor-light-desktop.png` |
+| Two-tab tenant selection | In tab A selected `1001 — Athulya`; in tab B selected `1002 — apollo`; switched tabs and inspected each rendered selection | **PASS** — each tab retained its own selected client; no cross-tenant data appeared | Browser snapshots |
+| Reconnect | Selected `1001`, forced browser offline for 2.5 seconds, restored network, waited for recovery | **PASS** — selection returned as `1001`, connection remained available, no session-ended state or duplicate alert appeared | Browser snapshot; Socket.IO polling requests returned 200 before/after |
+| Weekly reports | Opened Reports and selected `1001 — Athulya` | **PASS** — counts and weekly chart rendered; existing data showed 13 total calls | `phase3-gui-super-admin-reports-light-desktop.png` |
+| Weekly CSV | Opened chart Menu → Download CSV | **PASS** — CSV downloaded | Playwright download `y541v212.csv` |
+| Date-range report | Opened Select Date Range, filled 2026-12-13 through 2026-12-19 through visible date inputs, clicked Generate Report | **PASS** — generated report rendered with period label and data | `phase3-gui-super-admin-generated-report-light-desktop.png` |
+| Generated CSV | Clicked visible CSV button | **PASS** — report CSV downloaded | Playwright download `Tamsen-Alert-Reports---13-12-2026---19-12-2026-.csv` |
+| Client User Dashboard | Used visible Dashboard control | **PASS** — summary cards and weekly chart rendered; no active alerts | `phase3-gui-client-dashboard-light-desktop.png` |
+| Client User report | Used visible Select Date Range, filled the same period, clicked Generate Report | **PASS** — safe empty state rendered because the synthetic client had no event rows | `phase3-gui-client-generated-report-light-desktop.png` |
+| Theme/responsive | Captured Client User report in dark mobile (390×844) and dark tablet (1024×768); light desktop captures were also taken | **PASS** — no visible layout failure or horizontal overflow observed | `phase3-gui-client-report-dark-mobile.png`, `phase3-gui-client-report-dark-tablet.png` |
+| Logout/session restoration | Used visible profile/logout confirmation for Client User; re-entered through visible login earlier and refreshed during Super Admin tab testing | **PASS** — logout returned to `/login`; session restoration and protected navigation worked while the temporary session was active | Browser snapshots; `POST /api/auth/logout` 200 |
+
+### GUI failures and untested safety-limited cases
+
+- **Console:** expected unauthenticated `/api/auth/me` 401 during initial entry checks; existing Ant Design warning `Dropdown dropdownRender is deprecated` was observed. No new Phase 3 runtime exception was observed.
+- **Network:** authenticated API and Socket.IO requests used in the workflows returned HTTP 200. The initial anonymous `/api/auth/me` returned the expected 401.
+- **NOT TESTED — alert/audio/reset mutation:** creating or modifying `ncb_esp` events was prohibited because it is a protected live event table. Therefore Calling, Emergency, Code Blue, acknowledgement, cancellation, reset execution, audible playback/cancellation, and duplicate audio under a synthetic event were not induced.
+- **NOT TESTED — database outage:** the running database was not interrupted, per the safety rule. Temporary backend/database failure recovery remains source-verified but runtime-unconfirmed.
+- **NOT TESTED — genuine expiry/revocation/inactive-client transition:** no existing user/client was revoked or deactivated; doing so would alter existing records. The source-level fail-closed paths and temporary fixture logout were verified, but these transitions need a separately provisioned isolated database.
+
+Temporary fixture records were deleted by exact IDs/predicates. Final counts returned to the pre-test baseline: `clients` 3, `users` 3, `user_sessions` 95, `ncb_esp` 157.
 - Existing externally hosted slider image requests may be blocked by the browser inspection environment; this does not affect authenticated navigation or tenant API checks.
 - No commit, push, deployment, schema change, package upgrade, or Phase 12 UI/business-logic change was performed.
+
+### Phase 3 carry-forward
+
+- Protected alert/audio/reset regression cases are pending Phase 4 verification.
+- Database-failure, expiry, revocation, and client-deactivation reliability cases are pending Phase 6 final verification.
+- The existing Ant Design `dropdownRender` deprecation warning observed during GUI verification is recorded for Phase 5; it was not changed in Phase 3.
 
 #### Dependency remediation review
 
@@ -1325,3 +1494,1937 @@ EH-010 (database timeout policy), EH-014 (callback-pool monitoring), and EH-020 
 - `backend/database/schema.sql` contains the verified `clients`, `users`, and `user_sessions` definitions but does not create the existing `ncb_esp` table.
 - Its foreign-key definitions explicitly include `ON DELETE RESTRICT`; the live `SHOW CREATE TABLE` output omits that clause and uses the engine's default restrictive behavior. `docs/DATABASE_SETUP.sql` follows the live definition while preserving the same observed behavior.
 - The live database confirmed `utf8mb4_general_ci`, InnoDB, the expected four tables, and 44 columns.
+
+## Phase 4 — Audio System Optimization and Reliability
+
+**Status:** READ-ONLY INVESTIGATION COMPLETE — implementation requires explicit approval
+
+**Objective:** Investigate audio generation, queueing, tenant-scoped audio authorization, browser unlock/playback, recovery, duplicate prevention, and failure reporting without changing source, dependencies, schema, records, credentials, or audio behavior.
+
+### Preservation rules
+
+- Preserve all Phase 1–3 session, tenant, monitoring, readiness, API-client, alert, Code Blue, Audio Locked, report, reset, and navigation behavior.
+- Treat `ncb_esp` as live data; do not insert, update, delete, replay, or mutate it.
+- Preserve tenant authorization at Socket.IO, audio-route, active-state, TTS, and reset boundaries.
+- Do not change queue concurrency, polling structure, socket authorization frequency, package versions, or database structure during investigation.
+
+### Read-only source findings
+
+1. **Tenant-scoped audio failure reporting requires review — High**
+   - `backend/server.ts:274–291, 303–312` reports audio-generation and queue-full errors through `sendErrorToFrontend()`, which calls global `io.emit("server-error")` at `backend/server.ts:251–257`.
+   - Tenant audio success notifications use `monitoring.notifyAudioReady(clientId, ...)`, but failure messages are not visibly tenant-scoped. One tenant's audio operational error could therefore appear on unrelated authorized sockets.
+   - Proposed improvement, not implemented: route audio failures only to the affected authorized tenant without exposing room/device data or changing alert delivery.
+
+2. **Audio-file authorization depends on a bounded historical lookback — Medium**
+   - `backend/routes/audioRoute.ts:64–75` authorizes a shared filename by scanning only the newest `AUDIO_AUTHORIZATION_LOOKBACK_LIMIT` rows for each authorized client.
+   - A long-lived active alert may become unavailable after enough newer events even if the monitoring snapshot still references it.
+   - Proposed verification: compare active authorized alerts with route authorization in isolated read-only fixtures; do not alter `ncb_esp`.
+
+3. **Audio generation remains correctly outside critical alert delivery — Informational**
+   - `backend/server.ts:294–313, 323–373, 408–413` emits alert state before TTS, coalesces keys, bounds concurrency/queue size, skips inactive alerts, validates MP3 output, and avoids announcing cleared alerts.
+   - `backend/service/audioQueue.ts:69–124` removes pending keys after failure, allowing later repair attempts, but queue-full work is dropped until another event/recovery path re-enqueues the key.
+   - Queue saturation, retry repair, and duplicate-playback behavior remain runtime-unverified.
+
+4. **Edge retry/fallback behavior is structured but needs a failure matrix — Medium**
+   - `backend/service/ttsService.ts:215–355` retries classified retryable Edge failures within a 45-second budget, validates MP3 output, publishes valid audio, and falls back to Kokoro.
+   - Kokoro model loading is single-flight and inference is serialized, with cooldown after initialization or repeated failures (`backend/service/kokoroEngine.ts:96–115, 223–304`).
+   - Pending verification: transient Edge failure, Retry-After, timeout, invalid MP3, Edge exhaustion, Kokoro disabled/cooldown, and recovery.
+
+5. **Browser unlock and playback generations have strong source protections — Informational**
+   - `frontend/src/context/AlertProvider.tsx:166–270, 272–497` sets unlock only after real `play()` success, guards stale promises, stops voice/siren on scope/session loss, and preserves Audio Locked fallback.
+   - Reconnect snapshot reconciliation at `:631–727` avoids restarting the current alert; disconnect/session-ended handling at `:737–817` clears playback state.
+   - Runtime autoplay rejection, audio load failure, cancellation, Code Blue sequencing, and duplicate playback remain unverified.
+
+6. **Legacy global monitoring/audio code remains present and needs an approved cleanup decision — High**
+   - `backend/server.ts:323–367` contains a global `activeAlerts`/`io.emit("alert-audio-ready")` path, and `:420–583` contains the legacy history/polling path, alongside the tenant engine path at `:623–704`.
+   - Source tracing confirms `startPoller()` is not invoked; normal monitoring uses `startTenantPolling()` and the authenticated `/monitor` namespace. This makes the legacy poller/audio path unreachable through the current startup flow, but the root Socket.IO namespace still has a connection handler at `:712–740` and global emission helpers remain in the server.
+   - This is not changed during the read-only phase. Any removal, root-namespace restriction, or consolidation requires explicit approval because ingestion compatibility and existing alert behavior are protected.
+
+### Phase 4 read-only verification plan
+
+- Inspect all audio configuration, generated-file lifecycle, route authorization, tenant notification, queue saturation, Edge/Kokoro fallback, and browser playback paths.
+- Run only dependency-injected or unit-style simulations that do not touch the live database or generate live alerts.
+- Use Playwright/Chrome DevTools for safe Audio Locked, autoplay rejection, network audio failure, reconnect, theme, and responsive checks without creating `ncb_esp` events.
+- Record exact files/lines, source-verified behavior, runtime limitations, security impact, and proposed implementation changes.
+- Do not implement Phase 4 changes until this investigation report is approved.
+
+### Phase 4 investigation conclusion
+
+- No Phase 4 implementation was performed.
+- Static source audit completed for the audio queue, Edge/Kokoro generation and fallback, MP3 publication, tenant-scoped monitoring delivery, audio-route authorization, browser unlock/playback lifecycle, reconnect reconciliation, and legacy global path.
+- Source-verified strengths: alert state is emitted before TTS; queue work is bounded and deduplicated; generated files are validated and atomically published; tenant audio-ready notifications are revalidated before delivery; playback callbacks are generation-guarded; and cleared alerts are not announced after generation completes.
+- Source-verified risks requiring approved design/implementation work: global `server-error` and legacy root-namespace emissions are not tenant-scoped; audio authorization uses a configurable recent-row lookback; queue-full work is dropped without a dedicated repair signal; and browser/engine failure matrices remain runtime-unverified.
+- No live alert, TTS provider call, database outage, `ncb_esp` mutation, screenshot, dependency install, or application behavior change was performed during this investigation.
+
+### Proposed Phase 4 implementation plan — awaiting explicit approval
+
+1. **Tenant-scoped audio error delivery**
+   - Replace global audio-generation and queue-full frontend notifications with an authorized tenant-scoped delivery path.
+   - Preserve generic non-tenant operational logging, avoid exposing room/device details, and keep alert state delivery independent from TTS.
+   - Add dependency-injected verification that an error for client A cannot reach client B or an unselected Super Admin socket.
+
+2. **Audio authorization continuity**
+   - Review the audio route against the current authorized active-alert state and selected-client scope.
+   - Prefer a server-side authorization check that remains tenant-safe for long-lived active alerts, without trusting frontend filenames or changing `ncb_esp`.
+   - Preserve private/no-store responses and path traversal protection.
+
+3. **Queue saturation and repair behavior**
+   - Define a bounded, non-duplicating repair mechanism for queue-full tasks and failed generation, rather than silently waiting for an unrelated event.
+   - Preserve configured concurrency, maximum queue bounds, alert-first delivery, inactive-alert checks, and no duplicate playback.
+
+4. **Legacy global path decision**
+   - Before editing, confirm whether the root namespace is an approved compatibility surface.
+   - Recommended safe direction: remove or strictly restrict unreachable legacy global monitoring/audio emissions only after explicit architecture approval; do not change this path implicitly.
+
+5. **Verification gates**
+   - Run backend typecheck/build and frontend typecheck/lint/build.
+   - Run isolated dependency-injected audio queue/TTS failure-matrix checks without database access or live event rows.
+   - Use Playwright/Chrome DevTools for safe Audio Locked, autoplay rejection, audio-load failure, reconnect, and responsive checks.
+   - Keep live alert/audio/reset, database outage, expiry, revocation, and client-deactivation cases explicitly marked pending unless separately approved and isolated.
+
+**Pre-approval implementation status:** Not started. Source edits, package changes, database operations, live alert generation, screenshots, commits, pushes, and deployment were prohibited until the implementation scope was explicitly approved.
+
+### Phase 4 approved implementation — Gates 1, 2, 3 and 5
+
+**Status:** IMPLEMENTED and isolated GUI regression accepted by user on 2026-12-19 — Gate 4 held; protected production audio scenarios remain pending
+
+**Exact source files modified:**
+
+- `backend/server.ts`
+- `backend/session/monitoringNamespace.ts`
+- `backend/routes/audioRoute.ts`
+- `backend/service/audioQueue.ts`
+
+**Documentation/artifact changes:**
+
+- `docs/IMPLEMENTATION_PLAN.md`
+- `ui-screenshots/phase4-gui-login-light-desktop.png`
+- `ui-screenshots/phase4-gui-login-dark-mobile.png`
+
+#### Before and after behavior
+
+- **Before:** TTS generation and queue-full errors used the global `io.emit("server-error")` path.
+  **After:** Tenant audio failures from the approved tenant path use `monitoring.notifyAudioError(clientId, ...)`, which revalidates the session, active client, and socket generation before delivery. The held legacy global path was not changed.
+- **Before:** Audio-file authorization depended on a bounded recent `ncb_esp` lookback.
+  **After:** Audio requests require an active server-side tenant alert match. The route fails closed before tenant monitoring is ready, denies cancelled/cleared alerts, retains authenticated client selection checks, and preserves path validation and private no-store responses.
+- **Before:** Queue-full work had no dedicated bounded repair mechanism.
+  **After:** Tenant audio work has a deduplicated repair scheduler capped at 100 pending repairs, three attempts per repair, a 30-second deadline, and bounded exponential delays of 250–2000 ms. Repairs re-check active state and never block alert delivery.
+- Failed queue callbacks now run after the queue releases the task key, so a repair attempt is not falsely coalesced with the failed in-flight task.
+
+#### Queue bounds and retry verification
+
+- Isolated in-memory simulation confirmed queue concurrency and waiting-queue bounds.
+- Isolated failure simulation confirmed one failure callback, two bounded repair attempts, deduplication, and scheduler completion.
+- Cleared/inactive repair behavior is enforced by the active-alert lookup before enqueue.
+- No permanent automated test file was created.
+
+#### Tenant isolation and audio authorization verification
+
+- Isolated active-audio route simulation used a temporary audio directory and synthetic in-memory session/pool fixtures.
+- Active authorized audio returned HTTP 200.
+- A different filename and a traversal attempt returned HTTP 404.
+- The test did not access or mutate the live database or `ncb_esp`.
+
+#### Static verification
+
+- Backend typecheck: **PASS**
+- Backend build: **PASS**
+- Frontend TypeScript: **PASS**
+- Frontend build: **PASS**
+- Frontend lint: **PASS with the existing TanStack Virtual warning**
+- Backend test command: **NOT TESTED/PASS unavailable** — repository contains no test files; Vitest exited with code 1 and no permanent tests were added.
+
+#### GUI/runtime verification
+
+- Visible Playwright opened the real `/login` entry page through normal navigation: **PASS**.
+- Visible empty-login validation through the Sign In control: **PASS**.
+- Light desktop and dark mobile entry screenshots captured under `ui-screenshots/`.
+- Browser console showed only the expected anonymous `/api/auth/me` HTTP 401; no new Phase 4 exception was observed.
+- Authenticated live monitoring/audio, autoplay rejection, audio-load failure, reconnect playback, alert lifecycle, reset, Code Blue, emergency siren, and duplicate playback remain **NOT TESTED** because no approved live event fixture or protected event mutation was used.
+
+#### Gate 4 — held
+
+- No legacy global Socket.IO path was removed, restricted, or refactored.
+- Consumer/dependency analysis remains a separate pending architecture decision.
+
+### Gate 4 read-only legacy architecture and dependency investigation
+
+**Status:** READ-ONLY INVESTIGATION COMPLETE — accepted by user on 2026-12-19; Gate 4 implementation held
+
+#### 1. Legacy global Socket.IO handlers
+
+- `backend/server.ts:204–228` registers `io.use(...)` on the root/default namespace. It authenticates the cookie, then deliberately rejects the connection with `Tenant monitoring is unavailable until isolation is enabled.` The rejection occurs for both authenticated roles after identity verification.
+- `backend/server.ts:765–793` registers `io.on("connection", ...)` on the root/default namespace. It logs the socket, performs a second authentication check, emits `existing-alerts` from global `activeAlerts` if connected, and logs disconnects.
+- `backend/session/monitoringNamespace.ts:53` registers the authenticated `/monitor` namespace independently.
+- `backend/session/presence.ts:22` registers the authenticated `/presence` namespace independently.
+- `backend/session/clientSocketRevocation.ts:4–10` iterates only root/default namespace sockets. The named `/monitor` and `/presence` namespaces use their own session-event handlers and revalidation paths.
+
+**Reachability conclusion:** the root `connection` handler is registered, but the root `io.use` middleware rejects the connection before the handler can become an established application connection. No current frontend code connects to the root namespace.
+
+#### 2. Root namespace consumers
+
+- Frontend monitoring uses `io(window.location.origin + "/monitor", ...)` in `frontend/src/context/AlertProvider.tsx:603–608`.
+- Frontend presence uses `io(origin + "/presence", ...)` in `frontend/src/components/PresenceBridge.tsx`.
+- No frontend source calls `io(...)` without `/monitor` or `/presence`.
+- `frontend/vite.config.ts:22–25` proxies the shared Socket.IO transport path, but this does not create a root-namespace consumer; namespace selection still comes from the client URL.
+- No backend module, ingestion process, report route, reset route, or startup script creates a root namespace client.
+- `backend/package.json` starts only `dist/server.js` in production and `server.ts` through `tsx` in development.
+
+**Compatibility conclusion:** no active in-repository compatibility consumer of the root namespace was found. Historical documentation mentions the former global path, but documentation is not a runtime consumer.
+
+#### 3. Global `activeAlerts` usage
+
+The legacy process-local array in `backend/server.ts:233` is used by:
+
+- `applyEventToState()` at `:281–287`
+- `getSortedActiveAlerts()` at `:276`
+- `findActiveAlertByAudioKey()` at `:337–338`
+- `enqueueAudioForAlert()` at `:340–390`
+- `recoverAudioForActiveAlerts()` at `:394–404`
+- `processEvent()` at `:406–435`
+- `restoreStateFromHistory()` at `:443–505`
+- `processPendingEvents()` at `:511–532`
+- the root connection snapshot at `:779`
+
+The tenant path does not read this array. It uses `TenantMonitoringEngine`, `TenantAlertState`, and `TenantEventProcessor` (`backend/service/tenantMonitoringEngine.ts`, `backend/service/tenantAlertState.ts`, and `backend/service/tenantEventProcessor.ts`).
+
+#### 4. Global emissions
+
+The remaining root/default namespace emissions are:
+
+- `io.emit("server-error")` in `sendErrorToFrontend()` at `backend/server.ts:258–264`; reachable only from legacy audio failure/queue-drop reporting, legacy polling failure, and legacy startup replay failure.
+- `io.emit("alert-audio-ready")` at `backend/server.ts:380`; reachable only from legacy `enqueueAudioForAlert()`.
+- `io.emit("new-alert")` at `backend/server.ts:430`; reachable only from legacy `processEvent()`.
+- `io.emit("existing-alerts")` at `backend/server.ts:590` and the root connection handler at `:779`; both use legacy global state.
+
+The active tenant path emits through `backend/session/monitoringNamespace.ts`:
+
+- `deliverToClient(clientId, ...)` for `new-alert`
+- `notifyAudioReady(clientId, ...)`
+- `notifyAudioError(clientId, ...)`
+- `notifyReset(clientId)`
+
+Socket.IO `io.emit(...)` targets the default namespace and does not deliver to `/monitor` or `/presence` sockets. Therefore the current root path is not an active cross-tenant delivery path, but it would become a security boundary if root middleware were weakened or removed.
+
+#### 5. Legacy polling/history reachability
+
+- `startPoller()` is defined at `backend/server.ts:560–609`, but repository-wide search found no invocation.
+- `restoreStateFromHistory()`, `recoverAudioForActiveAlerts()`, `processPendingEvents()`, and `checkNewEntry()` are referenced only by `startPoller()` or its internal legacy functions.
+- The only startup invocation is `void startTenantPolling()` at `backend/server.ts:758`.
+- The active startup path calls `tenantEngine.initialize()`, `recoverTenantAudio()`, `tenantEngine.poll()`, and the tenant listener at `:716–718`.
+- `pollerTimer` is assigned by both implementations in source, but only the tenant assignment executes in the current startup flow.
+
+**Reachability conclusion:** the legacy history replay, global active-state polling, global TTS queue path, and global alert emissions are unreachable through the current startup path. They remain compiled and present as latent duplicate infrastructure.
+
+#### 6. Frontend, backend, ingestion, and startup dependencies
+
+- **Frontend:** only `/monitor` and `/presence` namespace clients exist. `AlertProvider` consumes tenant monitoring events; `PresenceBridge` consumes presence events. No component consumes root global alert events.
+- **Backend:** `TenantMonitoringEngine` is the active event reader and tenant-state owner. `createResetRouter` depends on it. The health readiness endpoint depends on its readiness and polling state.
+- **Ingestion:** no application ingestion writer or Socket.IO producer was found. `ncb_esp` is read by the tenant poller; external ingestion compatibility is therefore tied to table shape, ordered `sno`, and event data, not to the legacy root namespace.
+- **Startup:** `backend/package.json` starts only `server.ts`/`dist/server.js`; that startup invokes `startTenantPolling()`, not `startPoller()`.
+- **Shared infrastructure:** the same `io` server hosts `/monitor`, `/presence`, and the rejected default namespace. Removing legacy handlers must not remove the `Server` instance, named namespace registration, Socket.IO CORS, or graceful shutdown.
+
+#### 7. Compatibility consumers that could be affected
+
+No active repository consumer was found. Potential external/undocumented consumers remain possible if any separate client was built against:
+
+- the default namespace connection,
+- `existing-alerts`,
+- `new-alert`,
+- `alert-audio-ready`,
+- `server-error`,
+- or the old global active-alert semantics.
+
+Because those consumers cannot be proven absent from the repository alone, removal is a compatibility-risk decision even though the current application cannot establish root connections.
+
+#### 8. Restriction versus removal
+
+| Approach | Security | Performance/maintenance | Compatibility | Regression risk |
+|---|---|---|---|---|
+| Keep explicit root rejection and leave legacy code | Current root clients remain blocked; named namespaces stay isolated | Retains dead code and duplicate polling/audio logic | Highest compatibility preservation | Lowest immediate runtime risk |
+| Keep rejection and remove unreachable legacy functions | Removes latent global emissions and duplicate state/poller code | Smaller maintenance surface and lower future accidental activation risk | Could break undocumented external root consumers | Medium; requires a consumer sign-off and full build/runtime verification |
+| Re-enable or route root clients into tenant monitoring | Would require a new authorization design | Adds another delivery surface | Preserves old client shape | Highest security and regression risk; not recommended |
+
+#### 9. Safest architecture recommendation
+
+**Recommended approach:** retain the explicit root/default namespace rejection as the immediate safety boundary, keep `/monitor` and `/presence` as the only supported namespaces, and do not re-enable root compatibility. If the owner later approves cleanup, remove the unreachable legacy pipeline in a separate, narrowly scoped change after external-consumer confirmation.
+
+This recommendation is based on source evidence:
+
+- root middleware rejects before the root connection handler is usable;
+- no in-repository root consumer exists;
+- current alert delivery, audio readiness, reset, and readiness all use the tenant engine/named namespaces;
+- removing code now would provide maintenance and latent-risk benefits but could break undocumented consumers;
+- re-enabling root delivery would weaken the approved tenant-isolation architecture.
+
+#### 10. Candidate files/functions for a future approved cleanup
+
+No files were changed for Gate 4. If cleanup is approved later, the exact candidate scope is:
+
+- `backend/server.ts`
+  - legacy `activeAlerts` state and cursor variables
+  - `sendErrorToFrontend()` if no remaining default-namespace caller exists
+  - `getSortedActiveAlerts()`
+  - `applyEventToState()`
+  - `findActiveAlertByAudioKey()`
+  - `enqueueAudioForAlert()`
+  - `recoverAudioForActiveAlerts()`
+  - `processEvent()`
+  - `restoreStateFromHistory()`
+  - `processPendingEvents()`
+  - `checkNewEntry()`
+  - `startPoller()`
+  - the default `io.on("connection")` handler
+  - root-only session revalidation/revocation loops, after confirming named namespace handlers fully cover the approved behavior
+- `backend/session/clientSocketRevocation.ts`
+  - candidate for removal only if no root socket compatibility is retained
+- `backend/service/alertState.ts`
+  - only legacy-only functions such as global application/sorting helpers would be reviewed; shared `isEndCallType` and tenant-used identity behavior must remain
+- `docs/IMPLEMENTATION_PLAN.md`
+  - architecture decision and verification evidence
+
+The `Server` instance, `/monitor`, `/presence`, tenant engine, reset route, audio route, session event handling, graceful shutdown, and frontend namespace clients must not be removed.
+
+#### Security, performance, and regression impact
+
+- **Security:** current named-namespace isolation is preserved. Leaving dead code carries latent risk if root middleware changes. Removing it would reduce accidental reactivation risk, but only after compatibility review.
+- **Performance:** current runtime does not execute the legacy poller, so removal has no expected steady-state runtime improvement. It would reduce startup code size and future maintenance complexity.
+- **Data integrity:** no database writes, schema operations, event replay, or audio-file operations are part of this investigation or a future cleanup by default.
+- **Regression:** undocumented root clients, historical operational scripts, and assumptions in deployment wrappers are the main risk. Current frontend workflows should be unaffected because they use named namespaces.
+
+### Safe isolated GUI plan for remaining Phase 4 audio scenarios
+
+This plan is documented only; it was not executed during the Gate 4 investigation.
+
+- Run the application against an isolated in-memory/test harness with synthetic identities, synthetic tenant state, and temporary audio directories. Do not point the harness at the protected live `ncb_esp` event table.
+- Do not add permanent automated test files without approval. Use temporary dependency-injected harnesses and delete temporary fixture directories after each run.
+- Open the real application entry page in a visible Playwright browser and use visible login, Live Monitor, Dashboard, report, back, and navigation controls. Direct URLs may be used only for initial entry or protected-route checks.
+- Use synthetic authorized Client User and Super Admin sessions in the isolated harness. Use separate browser contexts for tenants A and B.
+- Exercise and record separately:
+  1. Audio Locked fallback when synthetic System Ready playback rejects.
+  2. Successful unlock with a temporary valid MP3 response.
+  3. Voice audio-load failure and bounded user-facing error handling.
+  4. Emergency voice–siren–voice ordering.
+  5. Code Blue monitoring behavior and report-surface continuity.
+  6. Cancel/acknowledge/reset clearing playback and preventing later unauthorized audio.
+  7. Reconnect snapshot reconciliation without duplicate `Audio.play()` or duplicate audio-ready handling.
+  8. Tenant A/B isolation for alerts, audio URLs, audio errors, and selected-client state.
+  9. Audio cache reuse and missing/invalid temporary-file recovery.
+- Use Playwright network interception only against the isolated harness or temporary audio responses. Do not modify React state, browser storage, database rows, or production event data to simulate success.
+- Use Chrome DevTools to capture console errors, network status, audio requests, socket namespace requests, and reconnect behavior.
+- Save screenshots only in the project-root `ui-screenshots/` directory with descriptive Phase 4 filenames. Do not include credentials, tokens, or sensitive records.
+- Mark audible speaker output as **NOT TESTED** unless independently observable; browser `play()` resolution alone is not proof of human-audible output.
+- Keep protected live Calling, Emergency, Code Blue, reset, database outage, expiry, revocation, and deactivation scenarios **NOT TESTED** unless separately approved with an isolated fixture and backup/cleanup protocol.
+
+**Gate 4 conclusion:** source tracing supports keeping the root namespace explicitly rejected and retaining the current named-namespace architecture. The user accepted this investigation and recommendation on 2026-12-19. Legacy removal is not implemented and remains deferred pending any future external-consumer review and separate approval.
+
+### Phase 4 isolated audio GUI regression results
+
+**Verification date:** 2026-12-19  
+**Runtime:** separate temporary Vite frontend on `127.0.0.1:5174` with a temporary in-memory Express/Socket.IO fixture server on `127.0.0.1:5510`; the existing application and live database were not used or interrupted. Synthetic sessions were `TEST-A`/client `101` and `TEST-B`/client `202`. Synthetic MP3 responses were served from a temporary directory copied from an existing file; no repository audio file was modified.
+
+#### PASS — integrated isolated GUI results
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Visible synthetic Client A login and `/monitor` connection | **PASS** | Real login controls; `CONNECTED`; temporary fixture Socket.IO polling returned 200 |
+| Calling alert | **PASS — integrated isolated** | Calling card rendered with `1 ACTIVE`; synthetic audio request returned HTTP 206; `phase4-gui-calling-client-a-light-desktop.png` |
+| Emergency alert | **PASS — integrated isolated path** | Emergency card rendered; `sirensound.mp3` request returned HTTP 206; `phase4-gui-emergency-client-a.png` |
+| Code Blue | **PASS — integrated isolated visual path** | Fullscreen `CODE BLUE`, room and `ACTIVE` state rendered; `phase4-gui-code-blue-client-a.png` |
+| Audio Locked | **PASS — simulated failure in integrated GUI** | `System Ready.mp3` was intentionally intercepted with HTTP 404; visible `AUDIO LOCKED / ENABLE AUDIO` rendered; `phase4-gui-audio-locked-client-a.png` |
+| Manual audio unlock recovery | **PASS — integrated isolated** | Removed the isolated 404 route and clicked visible `ENABLE AUDIO`; monitoring returned to normal |
+| Voice load failure handling | **PASS — simulated failure in integrated GUI** | Synthetic alert audio was intentionally intercepted with HTTP 404; visible `Audio playback failed` notification rendered |
+| Playback recovery after load failure | **PASS — integrated isolated generic retry** | Removed the route and re-emitted the synthetic alert; alert remained rendered and failure notification cleared; `phase4-gui-playback-recovery-client-a.png` |
+| Reconnect snapshot reconciliation | **PASS — integrated isolated** | Browser was offline for 2.5 seconds and restored; connection returned to `CONNECTED`, active alert remained |
+| Duplicate prevention on reconnect | **PASS — integrated isolated** | No new `synthetic-alert.mp3` request appeared after the reconnect snapshot; only Socket.IO reconnect polling requests appeared; `phase4-gui-reconnect-no-duplicate-client-a.png` |
+| Cancellation | **PASS — integrated isolated** | Calling alert followed by visible-state cancellation resulted in `NO ACTIVE ALERTS` |
+| Acknowledgement | **PASS — integrated isolated** | Calling alert followed by acknowledgement resulted in `NO ACTIVE ALERTS` |
+| Reset | **PASS — integrated isolated** | Visible `Reset Alerts` control, confirmation modal, and `Reset` button cleared the alert; `phase4-gui-reset-cleared-client-a.png` |
+| Code Blue reset | **PASS — integrated isolated** | Visible `RESET CODE BLUE`, confirmation modal, and reset returned to `NO ACTIVE ALERTS` |
+| Two-client alert isolation | **PASS — integrated isolated** | Client A showed only room 114 Calling; Client B showed only room 221 Emergency; `phase4-gui-isolation-client-a.png`, `phase4-gui-isolation-client-b.png` |
+| Tenant-scoped error isolation | **PASS — integrated isolated fixture path** | Error emitted to client A appeared only in Client A's toast; Client B showed no corresponding toast |
+| Responsive capture | **PASS — integrated isolated visual check** | Client A dark mobile screenshot captured: `phase4-gui-isolation-client-a-dark-mobile.png` |
+
+#### PASS — isolated non-GUI service simulation
+
+- Queue concurrency and waiting-queue capacity were enforced.
+- A synthetic failed task invoked one failure callback after releasing its task key.
+- Repair scheduling performed two bounded attempts, coalesced duplicate repair scheduling, and completed with zero pending repairs.
+- No live database, `ncb_esp` row, production audio path, or permanent test file was used.
+
+#### NOT TESTED or only simulated
+
+- **NOT TESTED — independently audible output:** browser `play()`/media request success is not proof of speaker-audible sound.
+- **NOT TESTED — exact backend `alert-audio-ready` event recovery:** the GUI recovery run used a synthetic re-emitted alert after removing the temporary 404 route. Generic playback recovery passed, but the production tenant-engine `alert-audio-ready` event was not generated.
+- **SIMULATED — Emergency voice–siren–voice timing:** the Emergency UI path rendered and the siren resource was requested, but human-audible sequencing was not independently verified.
+- **SIMULATED — Code Blue audio:** the fullscreen visual path was integrated with the synthetic socket, but audible Code Blue playback was not independently verified.
+- **NOT TESTED — production database outage, real `ncb_esp` events, real reset rows, real session expiry/revocation, or real client deactivation.**
+
+#### Console and network evidence
+
+- Final successful isolated runs showed the expected anonymous `/api/auth/me` 401 during entry and the pre-existing Ant Design `dropdownRender` deprecation warning.
+- Intentional test failures produced expected 404 errors for `System Ready.mp3` and `synthetic-alert.mp3`, plus the expected bounded `Audio playback failure` warning.
+- Intentional offline testing produced `ERR_INTERNET_DISCONNECTED` for the temporary Socket.IO request.
+- The initial detached-harness launch failed because of a temporary Node module-resolution issue and the first process window later timed out; this was corrected with `NODE_PATH` and detached processes. Those setup errors are not application PASS evidence.
+- Socket.IO reconnect requests returned HTTP 200 after network restoration; synthetic audio requests returned HTTP 206 when the temporary route was available.
+
+All synthetic session state was cleared and both visible sessions logged out. Temporary harness processes and temporary audio directories were stopped/removed. No source, database, configuration, dependency, credential, schema, or existing audio file was modified during this GUI regression.
+
+## Phase 5 — Architecture and Maintainability Improvement
+
+**Status:** P0 CHARACTERIZATION AND COMPOSITION SEAMS COMPLETE — P1A requires separate explicit approval  
+**Investigation date:** 2026-12-19  
+**Scope:** backend and frontend source structure, dependency boundaries, type safety, lifecycle/error handling, legacy Socket.IO compatibility, and refactoring risks. No application source, UI, database schema, indexes, records, credentials, dependencies, configuration, or audio files were changed.
+
+### Phase 5 preservation constraints
+
+- Preserve all accepted Phase 1–4 behavior, including session expiry/revocation, tenant isolation, monitoring continuity, audio authorization and recovery, reports, reset behavior, Code Blue, Audio Locked, navigation, themes, responsive layout, and the existing `ncb_esp` ingestion/read order.
+- Keep the root/default Socket.IO namespace explicitly rejected. Do not re-enable it.
+- Do not remove legacy root namespace code during this phase. Removal requires separate compatibility confirmation and approval.
+- Do not add frameworks, packages, tables, audit modules, or abstractions that do not directly support an approved boundary.
+- Refactoring must be behavior-preserving and performed in small, independently verified slices.
+
+### Baseline observations and verification
+
+- `backend/server.ts` is 933 lines and currently performs process composition, HTTP middleware setup, repository construction, database/schema readiness, two polling implementations, global legacy alert state, tenant monitoring startup, audio queue/repair wiring, Socket.IO lifecycle, session revocation listeners, health endpoints, and shutdown orchestration.
+- `frontend/src/context/AlertProvider.tsx` is 917 lines and currently owns tenant socket setup, alert ordering/reconciliation, browser unlock, voice/siren playback, playback failure and readiness timers, reconnect behavior, session teardown, reset API calls, report form state, report data, and the full context value.
+- Large UI modules include `frontend/src/components/Reports.tsx` (530 lines), `frontend/src/App.tsx` (319 lines), `frontend/src/components/Form.tsx` (238 lines), `frontend/src/pages/UsersPage.tsx` (253 lines), and `frontend/src/pages/UnknownEventsPage.tsx` (262 lines).
+- Backend `npm run typecheck` passed.
+- Frontend `npm run lint` passed with one existing warning at `frontend/src/components/Reports.tsx:201` for TanStack Virtual's `useVirtualizer()` API being incompatible with React Compiler memoization. No lint error was introduced or fixed during this investigation.
+- `frontend/tsconfig.json:15–16` disables `noUnusedLocals` and `noUnusedParameters`; backend `tsconfig.json:8` enables strict mode but does not enable unused-local checking. This hides cleanup opportunities from TypeScript.
+- The only confirmed explicit `any` in application source is `backend/config/db.ts:65–66`, where the callback MySQL pool is typed as `any`.
+- Manual import tracing found no confirmed circular dependency in the current source graph. The main architectural concern is dependency direction: controllers import the global database pool directly, routes construct or receive persistence dependencies, and the composition root contains business/runtime state that should be behind services.
+- `frontend/src/pages/UsersPage.tsx:4` imports `UserCheck` but no use was found in the component body. This is a confirmed unused import candidate; it is not removed during read-only investigation.
+
+## Findings and proposed implementation sequence
+
+### F5-01 — Composition root and legacy runtime are mixed in `server.ts`
+
+- **References:** `backend/server.ts:1–51` imports 26 application dependencies; `:53–202` constructs app, repositories, middleware, routes, and namespaces; `:230–609` contains the legacy global polling/audio pipeline; `:611–758` contains the active tenant engine/audio pipeline; `:760–933` contains routes, socket lifecycle, timers, shutdown, and listen.
+- **Current architecture:** one module is both composition root and owner of global mutable state. The active tenant path and unreachable global path coexist.
+- **Problem:** startup order, authorization, polling, TTS, socket events, health state, and shutdown are difficult to reason about or test independently. Duplicate code can be accidentally reactivated.
+- **Proposed architecture:** retain `server.ts` as a thin composition root. Move HTTP app construction to `backend/app/createApp.ts`, Socket.IO setup to `backend/realtime/createSocketServer.ts`, active monitoring/audio startup to `backend/monitoring/createMonitoringRuntime.ts`, and lifecycle listeners/shutdown assembly to `backend/runtime/createRuntime.ts`. Keep the legacy root rejection in an explicit `backend/realtime/rejectedRootNamespace.ts` boundary until separately approved for cleanup.
+- **Before structure:** `backend/server.ts` owns composition + active tenant runtime + legacy runtime + lifecycle.
+- **After structure:** `server.ts` → `runtime/createRuntime.ts` → `app/createApp.ts`, `realtime/createSocketServer.ts`, `monitoring/createMonitoringRuntime.ts`, repositories/services/config.
+- **Maintainability benefit:** clear startup ownership, smaller test seams, lower accidental cross-boundary coupling.
+- **Performance/security impact:** no intended runtime change; fewer duplicate startup paths reduce accidental global delivery risk. Tenant authorization remains in named namespaces and server-side services.
+- **Regression risk:** high if initialization ordering or shutdown order changes; medium if moved mechanically with dependency injection.
+- **Priority/sequence:** P0 foundation, first implementation slice.
+- **Verification:** backend typecheck/build, health live/ready, route smoke tests, `/monitor` and `/presence` authorization, startup retry behavior, shutdown tests, Phase 1–4 tenant/audio regression checks, and explicit proof that root namespace still rejects.
+
+### F5-02 — Active tenant monitoring is well-factored but its boundary is coupled to Socket.IO and DB details
+
+- **References:** `backend/service/tenantMonitoringEngine.ts:13–138`; `backend/service/tenantEventProcessor.ts:1–47`; `backend/service/tenantAlertState.ts:1–78`; `backend/service/tenantReplay.ts:1–84`; `backend/session/monitoringNamespace.ts:46–301`; `backend/server.ts:613–717`.
+- **Current architecture:** `TenantMonitoringEngine` owns ordered polling, replay, state transitions, reset inserts, deactivation/reactivation, and listeners. `monitoringNamespace` performs authentication, client selection, repeated DB authorization checks, event delivery, and session event wiring. `server.ts` adds tenant audio queue and repair behavior.
+- **Problem:** the boundary is usable but the runtime composition still wires monitoring, audio, session events, and socket delivery through mutable callbacks in `server.ts`. `monitoringNamespace` also combines transport authorization and delivery implementation.
+- **Proposed architecture:** keep `TenantMonitoringEngine` as the only owner of ordered tenant event state. Introduce narrow interfaces such as `TenantMonitoringReader`, `TenantMonitoringAuthorizer`, and `MonitoringEventSink` only where existing concrete dependencies prevent isolated tests. Move transport-specific socket handlers into `realtime/monitoringNamespace.ts` and keep authorization decisions in a dedicated monitoring authorization service.
+- **Before structure:** `server.ts` directly connects engine, audio queue, callbacks, and namespace.
+- **After structure:** `monitoring/application/TenantMonitoringEngine` → repositories/state; `realtime/monitoringNamespace` → `MonitoringAuthorizer` + `MonitoringEventSink`; `audio/TenantAudioCoordinator` subscribes to engine.
+- **Maintainability benefit:** clear distinction between state, authorization, delivery, and audio side effects.
+- **Performance/security impact:** preserve serialized engine queue and per-socket revalidation; interfaces alone should add no measurable cost. Security improves by making authorization dependency explicit.
+- **Regression risk:** high because event ordering and stale-socket generation checks are security-critical.
+- **Priority/sequence:** P1 after F5-01.
+- **Verification:** ordered replay/poll tests, reset transaction tests, client/user deactivation tests, stale selection tests, cross-tenant socket tests, audio-ready/error tenant scoping tests, and readiness checks.
+
+### F5-03 — Authentication/session boundaries are distributed but mostly reusable
+
+- **References:** `backend/auth/authController.ts:1–68`, `authService.ts`, `authRepository.ts`, `backend/session/sessionMiddleware.ts:1–76`, `sessionService.ts`, `sessionRepository.ts`, `session.types.ts`, and `backend/routes/authRoute.ts:1–74`; Socket.IO session validation appears in `backend/session/monitoringNamespace.ts:126–204` and `:228–301`.
+- **Current architecture:** credential validation, session creation, cookie/CSRF middleware, session persistence, revocation events, and socket session handling are separated into modules, but both HTTP and Socket.IO paths independently parse/validate session tokens and map failure reasons.
+- **Problem:** duplicated session boundary logic increases the risk of inconsistent failure semantics or cleanup behavior.
+- **Proposed architecture:** preserve the current `sessionService` as the authority. Add small shared helpers for cookie extraction, authenticated session context, and revocation reason mapping; have HTTP middleware and both namespaces depend on those helpers. Do not change cookie policy, session expiry, CSRF policy, or authentication behavior.
+- **Before structure:** HTTP route middleware and namespace code each compose session details.
+- **After structure:** `session/sessionService` + `session/sessionToken.ts` provide common primitives; HTTP middleware and Socket.IO adapters remain separate transport adapters.
+- **Maintainability benefit:** one canonical token parsing and identity/reason mapping path.
+- **Performance/security impact:** neutral if helpers are pure; reduces policy drift and preserves server-side revocation.
+- **Regression risk:** high because session-ended precedence and manual logout behavior are approved behavior.
+- **Priority/sequence:** P1 after composition root, before frontend socket extraction.
+- **Verification:** login/logout, fixed seven-day expiry, force logout, user/client deactivation, CSRF, stale cookie, socket handshake, revalidation timer, and session-ended precedence tests.
+
+### F5-04 — Reports have duplicated query/access/counting responsibilities
+
+- **References:** `backend/controllers/reportController.ts:17–145` performs date validation, access resolution, SQL, report generation, filtering, and counts; `backend/controllers/weeklyReportController.ts:10–167` repeats access resolution, SQL projection, device classification, event classification, and counts; `backend/reporting/reportAccess.ts:1–61`, `reportDates.ts:1–10`, and `backend/utils/reportGenerate.ts:1–181` already provide partial reusable boundaries.
+- **Current architecture:** controllers are thin in routing but thick in query and reporting policy; report and weekly-report controllers duplicate classification arrays and count logic.
+- **Problem:** behavior changes can diverge between reports and dashboard summaries; testing requires HTTP handlers and a global pool.
+- **Proposed architecture:** add `reporting/reportRepository.ts` for tenant-scoped reads, `reporting/reportService.ts` for report transformation/counts, and shared classification constants/functions in `reporting/reportMetrics.ts`. Controllers should validate/authorize, call the service, and map errors to responses.
+- **Before structure:** route → controller → global pool + `reportGenerate` + inline metrics.
+- **After structure:** route → controller → report service → report repository / pure reporting utilities.
+- **Maintainability benefit:** one tenant-scoped query policy and one classification implementation.
+- **Performance/security impact:** preserve SQL predicates joining `ncb_esp.client_code` to active `clients.id`; no schema/index change. Pure metric extraction should be neutral. Security improves by making access resolution a service prerequisite.
+- **Regression risk:** high for date overlap semantics, event pairing, counts, time zones, and historical compatibility.
+- **Priority/sequence:** P2 after session boundary stabilization.
+- **Verification:** report date validation, client-user/super-admin access, active/inactive clients, date overlap, event pairing, counts, CSV output, weekly seven-day graph, malformed DB rows, and `ncb_esp` read-only checks.
+
+### F5-05 — `AlertProvider` combines five independently testable responsibilities
+
+- **References:** `frontend/src/context/AlertProvider.tsx:38–64` state/ref inventory; `:72–164` identity/report reset and audio-readiness timers; `:166–270` unlock/lifecycle; `:272–315` audio teardown and monitor selection; `:317–350` reset API; `:352–497` voice/siren playback; `:499–587` alert reducer-like behavior; `:589–874` socket lifecycle and cleanup; `:876–908` context assembly.
+- **Current architecture:** a single React provider owns socket transport, server event validation/reconciliation, alert ordering, audio controller state, browser unlock policy, report form state, and reset mutation.
+- **Problem:** small changes to audio or socket behavior can affect report state or alert rendering; 20+ refs and multiple generation guards make local reasoning difficult. The provider also exposes setters and mutable refs broadly through `AlertContextValue`.
+- **Proposed architecture:** preserve one public `useAlert` compatibility facade initially, but extract pure modules/hooks in this order: `alertState.ts` (keys, priorities, merge/cancel/sort), `monitorSocket.ts` (connection and event adapter), `audioController.ts` (unlock/play/stop/recovery), `useMonitoringLifecycle.ts` (session/client/socket lifecycle), and `useReportState.ts` (report form/data state). The provider becomes composition and context projection only.
+- **Before structure:** `AlertProvider` contains all monitoring/audio/report logic.
+- **After structure:** `AlertProvider` composes `useMonitoringLifecycle`, `useAlertState`, `useAudioController`, `useReportState`, and exposes the same context contract.
+- **Maintainability benefit:** pure state transitions can be unit tested without browser media or Socket.IO; audio teardown and generation guards have one owner.
+- **Performance/security impact:** no intended behavior/performance change; avoid introducing extra contexts that cause broad rerenders. Keep tenant authorization server-side and preserve socket generation checks.
+- **Regression risk:** very high because audio unlock, queue order, Code Blue, reconnect duplicate prevention, and session-ended precedence are approved behaviors.
+- **Priority/sequence:** P1, but implement only after backend composition boundaries and with characterization tests.
+- **Verification:** existing Phase 4 isolated GUI scenarios, alert reducer tests, mocked media `play()` success/failure, unlock fallback, cancellation/ack/reset, reconnect snapshot, duplicate prevention, `alert-audio-ready`, tenant error isolation, logout, session expiry, mobile/dark UI, and render-count checks.
+
+### F5-06 — Monitoring and report UI components are larger than their responsibilities
+
+- **References:** `frontend/src/App.tsx:32–319` combines client selection, reset modal, toast handling, Code Blue routing, responsive grid calculation, alert card rendering, and idle/disconnected states; `frontend/src/components/Form.tsx:16–238` combines form UI, report request, navigation, errors, and shared AlertProvider mutations; `frontend/src/components/Reports.tsx:21–530` combines request lifecycle, CSV export, virtualized table, row selection, loading/empty/error states, and audio-lock wrapper.
+- **Current architecture:** behavior and layout are colocated in large components and repeated error/toast/session handling exists in Form and Reports.
+- **Problem:** UI changes have large regression surfaces and accessibility/interaction verification is harder; report request logic is duplicated across Form and Reports.
+- **Proposed architecture:** extract `monitor/ClientSelector`, `monitor/MonitorState`, `monitor/AlertGrid`, `monitor/AlertCard`, and `monitor/MonitorOverlays`; extract `reporting/useReportRequest`, `ReportHeader`, `ReportTable`, `ReportCsvExport`, and `ReportSurfaceState`. Keep route-specific wrappers and visual class names unchanged.
+- **Before structure:** `App.tsx`, `Form.tsx`, and `Reports.tsx` are feature/component hybrids.
+- **After structure:** page/surface wrappers compose small feature components and hooks under `features/monitoring` and `features/reporting`.
+- **Maintainability benefit:** isolated visual and data concerns; easier responsive/theme testing.
+- **Performance/security impact:** preserve existing virtualization and avoid new context boundaries that cause extra renders. No security policy change.
+- **Regression risk:** high for exact layouts, Code Blue variants, Audio Locked behavior, modal/reset controls, and report URL state.
+- **Priority/sequence:** P3 after AlertProvider characterization and extraction.
+- **Verification:** visible Playwright navigation from login, desktop/tablet/mobile, light/dark, client and super-admin routes, report URL/back navigation, Code Blue, reset modal, Audio Locked, CSV, and accessibility smoke checks.
+
+### F5-07 — Management pages repeat request, mutation, auth-expiry, modal, and table patterns
+
+- **References:** `frontend/src/pages/UsersPage.tsx:25–133` request/mutation/error/session logic and `:143–252` table/forms/modals; `frontend/src/pages/ClientsPage.tsx:29–83` repeated request/mutation/session logic and `:90–170` table/forms/modals; `frontend/src/pages/UnknownEventsPage.tsx:46–205` request/date/filter/session logic and `:213–261` table/details modal.
+- **Current architecture:** pages are self-contained and use Ant Design/React Query, but each defines local payload types, request wrappers, status handling, modal state, and session-expiry reactions.
+- **Problem:** similar behavior can drift; pages are difficult to scan and test as actions expand.
+- **Proposed architecture:** introduce only approved, narrow utilities: `api/useAuthenticatedQuery`, `api/useAuthenticatedMutation`, shared management pagination/filter types, and presentational `ManagementStatCards`/`ActionCell` only if repeated behavior is proven. Keep business-specific schemas and authorization in backend.
+- **Before structure:** each page owns transport wrapper, mutation state, table columns, modals, and notifications.
+- **After structure:** page-specific feature hooks/types + shared low-level API/auth helpers; no generic “CRUD framework.”
+- **Maintainability benefit:** consistent 401 handling, invalidation, and notification behavior without hiding business rules.
+- **Performance/security impact:** preserve React Query keys and invalidation scope; no client-side authorization reliance. Avoid over-generalized hooks that weaken typing.
+- **Regression risk:** medium-high for mutation payloads, role access, confirmation text, and Ant Design behavior.
+- **Priority/sequence:** P4 after core monitoring/report refactors.
+- **Verification:** all management CRUD/status/password/force-logout/unknown-event read-only flows, 401 handling, cache invalidation, pagination/filtering, modal keyboard behavior, and tenant authorization.
+
+### F5-08 — Type safety and unsafe assertions need a focused pass
+
+- **References:** `backend/config/db.ts:65–66` explicit `callbackPool: any`; `backend/server.ts:455`, `:465`, `:518`, and `:541` use database row/error assertions; `backend/session/monitoringNamespace.ts:57–58` and `:84` use socket data casts; `frontend/src/context/AlertProvider.tsx:888` casts `socketRef`; `frontend/src/components/Form.tsx:153` and `:171` cast DOM elements; `frontend/src/components/Reports.tsx:298` casts style object; `frontend/src/pages/UsersPage.tsx:23`, `:109–110`, and `:173` use broad `object`/`unknown` boundaries.
+- **Current architecture:** strict TypeScript is active in backend, but DB driver results and Socket.IO `socket.data` are narrowed locally with assertions. Frontend unused checks are disabled and several DOM/API boundaries are asserted.
+- **Problem:** assertions can hide schema/event drift; callback pool typing and generic mutation bodies reduce compile-time guarantees.
+- **Proposed architecture:** define typed DB row aliases/type guards, augment Socket.IO `SocketData`, use `unknown` + normalization at external boundaries, and replace `Change.body: object` with a discriminated union of typed payloads. Enable unused checks only after cleanup and in a separate scoped change.
+- **Before structure:** ad hoc casts at DB/socket/UI boundaries.
+- **After structure:** boundary schemas/guards plus typed application models; assertions limited to proven framework constraints.
+- **Maintainability benefit:** compiler catches event/payload drift and dead code.
+- **Performance/security impact:** runtime guards add small boundary cost; improved validation lowers malformed-event and authorization confusion risk. No schema change.
+- **Regression risk:** medium-high because MySQL row typings and Socket.IO declaration merging can expose existing assumptions.
+- **Priority/sequence:** P2, after characterization tests, not as a broad “strictness” toggle.
+- **Verification:** typecheck/build, malformed API/socket payload tests, DB row shape tests, lint with unused checks in a temporary branch/config, and no change to redacted logging.
+
+### F5-09 — Error handling is generally centralized, but transport/lifecycle errors are inconsistent
+
+- **References:** `backend/middleware/httpErrorHandler.ts:1–42`, `backend/middleware/apiError.ts:1–34`; controllers map errors locally in `backend/controllers/reportController.ts:123–143` and `weeklyReportController.ts:155–165`; `backend/server.ts:534–554`, `:720–758`, `:765–851` handles polling/socket errors inline; frontend error handling is repeated in `Form.tsx:87–108`, `Reports.tsx:64–87`, and management pages.
+- **Current architecture:** HTTP has shared error helpers, but controllers and long-running runtime loops choose their own error payloads. Frontend has shared `ApiError` and `requestErrorMessage`, but each feature maps 401/400/403 and notifications locally.
+- **Problem:** equivalent failures may produce inconsistent codes/messages and different cleanup/retry behavior.
+- **Proposed architecture:** define a small application error taxonomy and transport mappers; keep long-running loops fail-closed and retrying where currently approved; use a shared frontend request-result helper without changing user-facing messages unless approved.
+- **Before structure:** local catch/mapping in each controller, loop, and page.
+- **After structure:** domain errors → HTTP/socket adapters; lifecycle errors → structured runtime logger + explicit state transition.
+- **Maintainability benefit:** consistent diagnostics and safer failure review.
+- **Performance/security impact:** no intentional retry-policy change; preserve redaction and never expose secrets/raw DB errors.
+- **Regression risk:** high for existing error messages, Audio Locked fallback, session-ended precedence, and readiness status.
+- **Priority/sequence:** P2, after boundaries are stable.
+- **Verification:** HTTP status/code contract tests, socket failure tests, audio failure isolation, readiness/live health, frontend toast/inline states, and log redaction checks.
+
+### F5-10 — Resource cleanup is explicit but scattered; lifecycle ownership should be made visible
+
+- **References:** `backend/server.ts:827–851` session validation timer; `:873–914` shutdown steps; `backend/session/monitoringNamespace.ts:206–210`, `:293–299` socket timer/listener cleanup; `frontend/src/context/AlertProvider.tsx:855–874` socket cleanup and `:128–131` readiness timer cleanup; `frontend/src/components/PresenceBridge.tsx` owns presence cleanup.
+- **Current architecture:** cleanup exists and is a strength, but timers, subscriptions, callbacks, queue disposal, and socket teardown are assembled across multiple modules and mutable callbacks in `server.ts`.
+- **Problem:** future additions can register a timer/listener without adding shutdown or unmount cleanup; duplicate ownership is hard to audit.
+- **Proposed architecture:** each runtime factory returns a `dispose()`/`stop()` contract; a runtime registry or explicit shutdown step list owns only top-level resources. Frontend hooks return cleanup from one lifecycle owner and keep timer maps private to their feature.
+- **Before structure:** scattered cleanup plus central shutdown assembly.
+- **After structure:** resource-owning module exposes lifecycle contract; composition root registers it exactly once.
+- **Maintainability benefit:** lifecycle auditability and safer tests.
+- **Performance/security impact:** prevents stale sockets/listeners and cross-session callbacks; no intended steady-state cost.
+- **Regression risk:** medium-high around reconnect and session revocation.
+- **Priority/sequence:** P1 foundation alongside F5-01.
+- **Verification:** repeated startup/shutdown, SIGINT/SIGTERM, failed initialization, socket disconnect/reconnect, logout/login without reload, selection changes, timer/subscription leak checks, and queue idle completion.
+
+### F5-11 — Legacy root Socket.IO path remains rejected and must not be removed in this phase
+
+- **References:** `backend/server.ts:204–228` root middleware authenticates then rejects; `:233–609` legacy global pipeline; `:611–626` active tenant namespace/authorization; `:765–793` root connection handler; `docs/IMPLEMENTATION_PLAN.md:1660–1758` prior Gate 4 investigation.
+- **Current architecture:** `/monitor` and `/presence` are active named namespaces. The default namespace is explicitly rejected. The legacy global array/poller/TTS path is compiled but not started by current startup; it remains latent code.
+- **Problem:** dead duplicate code increases maintenance and accidental reactivation risk, but external undocumented consumers cannot be ruled out from repository evidence alone.
+- **Proposed architecture:** keep explicit default namespace rejection and named namespace architecture unchanged. Do not delete or re-enable root code in Phase 5. If later approved, remove legacy pipeline in a separate compatibility-confirmed phase with a diff limited to unreachable global infrastructure.
+- **Before structure:** rejected root plus latent global pipeline.
+- **After structure (proposal only, not Phase 5 implementation):** rejected root boundary remains; active `/monitor` and `/presence` remain; legacy pipeline removed only after external compatibility sign-off.
+- **Maintainability benefit:** eventual reduction of duplicate code, not safely realizable yet.
+- **Performance/security impact:** keeping rejection preserves current isolation; re-enabling root is not recommended and would increase security risk.
+- **Regression risk:** low to current runtime if unchanged; high if root is enabled or legacy code is removed without compatibility confirmation.
+- **Priority/sequence:** deferred, separate approval required.
+- **Verification:** repository consumer search, explicit owner compatibility decision, root connection rejection test, named namespace tests, tenant isolation tests, and full Phase 1–4 regression suite.
+
+## Proposed professional architecture
+
+### Backend target structure
+
+```text
+backend/
+  server.ts                         # thin process entry point only
+  app/
+    createApp.ts                    # Express middleware, static files, route mounting
+  runtime/
+    createRuntime.ts                # startup, readiness, shutdown composition
+    lifecycle.ts                    # owned timers/subscriptions contracts
+  config/
+  middleware/
+  auth/
+  session/
+    httpSessionAdapter.ts           # proposed, only if duplication remains
+    socketSessionAdapter.ts         # proposed, only if duplication remains
+  clients/
+  users/
+  dashboard/
+  reporting/
+    reportController.ts             # optional relocation only if route/controller split approved
+    reportRepository.ts             # proposed tenant-scoped reads
+    reportService.ts                # proposed report policy/counts
+    reportMetrics.ts                # proposed pure classification/count helpers
+    reportAccess.ts
+    reportDates.ts
+  monitoring/
+    tenantMonitoringEngine.ts       # relocation optional; preserve current module first
+    tenantEventProcessor.ts
+    tenantAlertState.ts
+    tenantReplay.ts
+  audio/
+    tenantAudioCoordinator.ts       # proposed extraction from server.ts
+    audioQueue.ts
+    ttsService.ts
+    ...
+  realtime/
+    createSocketServer.ts           # proposed Socket.IO composition
+    monitoringNamespace.ts          # may remain under session during mechanical phase
+    presence.ts
+    rejectedRootNamespace.ts        # explicit unchanged rejection boundary
+  routes/
+  repositories/                    # only if a later migration warrants a common location
+  types/
+```
+
+This is a logical target, not authorization to move every existing file. Mechanical moves should be avoided where current folder names already communicate a correct boundary.
+
+### Frontend target structure
+
+```text
+frontend/src/
+  app/
+    RootLayout.tsx
+    providers.tsx
+  api/
+  auth/
+  components/
+    shared/                         # only genuinely shared UI
+  context/
+    Session/
+    Theme/
+    monitoring/                     # proposed internal modules
+  features/
+    monitoring/
+      alertState.ts                 # pure keys, priority, merge/cancel/sort
+      monitorSocket.ts              # Socket.IO adapter
+      audioController.ts            # media lifecycle and recovery
+      useMonitoringLifecycle.ts
+      AlertGrid.tsx
+      AlertCard.tsx
+      MonitorState.tsx
+    reporting/
+      useReportRequest.ts
+      ReportForm.tsx
+      ReportTable.tsx
+      ReportCsvExport.ts
+    management/
+      sharedTypes.ts                # only after repeated types are confirmed
+  pages/
+  reporting/
+  types/
+```
+
+The initial implementation should not create duplicate contexts or a generic CRUD framework. Preserve `useAlert` as the compatibility facade while extracting internals incrementally.
+
+## Implementation sequence proposed for approval
+
+1. **P0 — Characterization and composition seams:** permanent isolated tests plus only the root rejection, readiness, and active-audio authorization seams required for reliable testing. No runtime extraction.
+2. **P1A — Backend runtime and lifecycle modularization:** separately approved extraction of Express/Socket.IO composition, tenant runtime, audio coordination, and cleanup contracts without changing startup order or namespace behavior.
+3. **P1B — Frontend monitoring extraction:** separately approved extraction of pure alert state, socket adapter, and audio controller behind the existing `AlertProvider` context.
+4. **P2 — Reporting service and type boundaries:** separately approved consolidation of report access/metrics and selected unsafe assertion replacements.
+5. **P3 — Monitoring and reporting UI modularization:** separately approved component extraction preserving DOM behavior, styles, routes, themes, and visible controls.
+6. **P4 — Management-page reuse and focused code-quality improvements:** separately approved narrow shared request/action utilities, unused-import cleanup, and focused type/error improvements.
+7. **Deferred compatibility decision:** separately decide whether unreachable legacy root/global code may be removed. Root namespace remains explicitly rejected regardless.
+
+Each step must stop for verification and approval before the next step. No Phase 6 work is included in this proposal.
+
+## Phase 5 verification requirements
+
+- Backend: `npm run typecheck`, `npm run build`, focused unit/integration tests for session, authorization, tenant replay/poll/reset, reports, audio queue/repair, health readiness, root rejection, and shutdown.
+- Frontend: `npm run lint`, `npx tsc --noEmit`, `npm run build`, focused tests for alert state/audio lifecycle/report request handling, and visible Playwright navigation from the entry page.
+- Browser: real login and Navbar/sidebar/menu/dropdown/modal/client-selection/report/back/mobile-drawer controls; desktop/tablet/mobile; light/dark themes; protected-route and refresh/session-restoration tests recorded separately from normal navigation.
+- Security: server-side tenant isolation at database/API/socket/audio/report/reset boundaries; no frontend-only filtering; no root namespace re-enable; no secrets/tokens/passwords in logs or screenshots.
+- Data: no writes to `ncb_esp` except already-approved runtime reset behavior during authorized tests; no schema/index/record/credential changes during refactoring.
+- Lifecycle: repeated mount/unmount, client switch, logout/login, socket reconnect, session expiry/revocation, initialization retry, SIGINT/SIGTERM, and resource leak checks.
+- UI: if visible UI changes, capture fresh screenshots in the project-root `ui-screenshots/` folder for desktop/tablet/mobile and light/dark states, then obtain explicit UI approval before marking the slice complete.
+
+### Phase 5 decision
+
+This is a complete read-only investigation and implementation proposal. The proposal preserves all Phase 1–4 improvements and all documented NOT TESTED, SIMULATED, and deferred statuses. P0 is approved and complete; P1A, P1B, P2, P3, and P4 each require separate approval. Phase 6, commit, push, and deployment remain unstarted.
+
+## Phase 5 P0 — Characterization and Composition Seams
+
+**Status:** COMPLETE — waiting for separate P1A approval  
+**Scope boundary:** P0 added permanent isolated Vitest regression tests and only three minimal testability seams. It did not extract the application, runtime, lifecycle, monitoring, or audio coordinator. It did not move or remove files, change initialization order, or touch the legacy global pipeline.
+
+### Exact P0 files
+
+#### Created
+
+- `backend/realtime/rootNamespacePolicy.ts`
+  - Extracts the existing authenticated-root rejection into `rejectRootNamespace`.
+  - Preserves `"Unauthorized"` for unauthenticated sessions.
+  - Preserves `"Tenant monitoring is unavailable until isolation is enabled."` for authenticated root clients.
+- `backend/runtime/readiness.ts`
+  - Pure `isRuntimeReady` predicate for the existing readiness conditions.
+- `backend/service/audioAuthorization.ts`
+  - Pure active-alert audio filename authorization predicate.
+- `backend/tests/phase5Core.test.ts`
+- `backend/tests/phase5AuthReporting.test.ts`
+- `backend/tests/phase5Reset.test.ts`
+- `backend/tests/phase5SocketAndLifecycle.test.ts`
+
+#### Modified
+
+- `backend/server.ts`
+  - Imports and invokes `rejectRootNamespace`.
+  - Uses `isRuntimeReady` for the existing `/health/ready` calculation.
+  - Uses `isActiveAudioAuthorized` for the existing tenant-scoped audio authorization callback.
+  - No initialization order, route contract, Socket.IO event contract, polling, queue, shutdown, or legacy pipeline behavior was changed.
+- `docs/IMPLEMENTATION_PLAN.md`
+  - Records P0 scope, results, limitations, and revised slice sequence.
+
+#### Moved or removed
+
+- None.
+
+### Permanent test coverage
+
+`backend/tests/phase5Core.test.ts`
+
+- Tenant A/B isolation.
+- Code Blue → Emergency → Calling priority ordering.
+- Ordered event cursor progression.
+- Unknown tenant exclusion.
+- Duplicate active-event suppression.
+- Cancellation removal.
+- Active-alert audio authorization.
+- Audio queue capacity.
+- Queue key deduplication.
+- Queue failure callback.
+- Bounded repair retry and terminal drop.
+
+`backend/tests/phase5AuthReporting.test.ts`
+
+- Authenticated session revalidation.
+- Session touch behavior.
+- Single-session revocation.
+- Force logout/all-session revocation.
+- Client User report scope.
+- Cross-tenant report-scope rejection.
+- Super Admin selected-client requirement.
+- Inactive-client report rejection.
+
+`backend/tests/phase5Reset.test.ts`
+
+- Authorized Client User reset.
+- Blocked reset permission rejection.
+- Super Admin selected-tab reset authorization.
+- Missing Super Admin selection rejection.
+- Reset tenant ID assertion.
+
+`backend/tests/phase5SocketAndLifecycle.test.ts`
+
+- Authenticated root namespace rejection.
+- Unauthenticated root rejection.
+- Authenticated `/monitor` handshake authorization.
+- Unauthenticated `/monitor` rejection.
+- Authenticated `/presence` handshake authorization.
+- Readiness gating.
+- Shutdown ordering.
+- Shutdown idempotence.
+- Shutdown continuation after a failed step.
+
+All tests use synthetic identities, mocked repositories, mocked Socket.IO namespaces, mocked database calls, in-memory state, and no live application or database connection. No test reads or mutates `ncb_esp`.
+
+### P0 verification results
+
+| Check | Result |
+|---|---|
+| Backend `npm test` | **PASS — 4 files, 22 passed, 0 failed, 0 skipped** |
+| Backend `npm run typecheck` | **PASS** |
+| Backend `npm run build` | **PASS** |
+| Frontend `npx tsc --noEmit` | **PASS** |
+| Frontend `npm run lint` | **PASS with 1 existing warning** |
+| Frontend `npm run build` | **PASS** |
+| Focused isolated runtime checks | **PASS — mocked/in-memory only** |
+
+The frontend lint warning remains at `frontend/src/components/Reports.tsx:201` for TanStack Virtual's `useVirtualizer()` being incompatible with React Compiler memoization. It was pre-existing and was not changed during P0.
+
+### P0 composition comparison
+
+**Before**
+
+```text
+backend/server.ts
+  root io.use callback
+  inline health readiness predicate
+  inline tenant audio filename authorization
+  active and legacy runtime ownership unchanged
+```
+
+**After**
+
+```text
+backend/server.ts
+  delegates root rejection to realtime/rootNamespacePolicy.ts
+  delegates readiness predicate to runtime/readiness.ts
+  delegates active audio predicate to service/audioAuthorization.ts
+  active and legacy runtime ownership unchanged
+```
+
+These are pure/testability seams, not runtime or lifecycle extraction.
+
+### Initialization and shutdown preservation evidence
+
+- `backend/server.ts` still invokes `void startTenantPolling()` at the same startup location.
+- No route registration order was changed.
+- No Socket.IO namespace registration order was changed.
+- The default namespace remains rejected.
+- No polling interval, queue concurrency, repair limit, session timer, or shutdown step was changed.
+- `createGracefulShutdown` characterization verifies ordered steps, continuation after failure, and one-time execution.
+- The readiness seam verifies that shutdown forces readiness false and that all existing readiness prerequisites remain required.
+
+### P0 security and data protection
+
+- Root namespace remains explicitly rejected.
+- `/monitor` and `/presence` require authenticated synthetic sessions in tests.
+- Tenant report and reset scope are asserted server-side.
+- Audio authorization requires an active alert filename match.
+- No live database, `ncb_esp`, credentials, records, schema, indexes, configuration, dependencies, package versions, or audio files were accessed or modified by the tests.
+- The running application was not interrupted.
+
+### P0 remaining risks and limitations
+
+- These are isolated characterization tests, not production database integration tests.
+- Real MariaDB failures, real Socket.IO network transport, real browser media playback, real TTS providers, and real external ingestion remain untested here.
+- Full backend runtime extraction remains deferred to P1A.
+- Frontend `AlertProvider` extraction remains deferred to P1B.
+- Report service consolidation and broader type-safety work remain deferred to P2.
+- The legacy global pipeline remains present and untouched.
+- No UI changed, so no new screenshots or UI approval were required for P0.
+
+## Updated P1A proposal
+
+P1A is **not started** and requires separate approval.
+
+### P1A exact intended files
+
+Potentially create:
+
+```text
+backend/app/createApp.ts
+backend/realtime/createSocketServer.ts
+backend/runtime/createRuntime.ts
+backend/runtime/lifecycle.ts
+backend/audio/tenantAudioCoordinator.ts
+```
+
+Potentially modify:
+
+```text
+backend/server.ts
+backend/session/monitoringNamespace.ts
+backend/session/presence.ts
+backend/service/tenantMonitoringEngine.ts
+backend/service/gracefulShutdown.ts
+```
+
+No files are authorized for removal or relocation in P1A without another explicit review. The legacy global pipeline remains untouched unless separately approved for compatibility cleanup.
+
+### P1A responsibilities
+
+- `createApp.ts`: Express middleware, static files, health endpoints, and route mounting.
+- `createSocketServer.ts`: Socket.IO server and named namespace composition.
+- `createRuntime.ts`: existing startup sequencing and runtime registration.
+- `lifecycle.ts`: timer/subscription ownership contracts.
+- `tenantAudioCoordinator.ts`: existing tenant-scoped audio queue, recovery, repair, and notifications.
+- `server.ts`: thin composition entry point.
+
+### P1A preservation and verification
+
+- Preserve REST and Socket.IO contracts.
+- Preserve root rejection.
+- Preserve initialization order.
+- Preserve tenant authorization and session revalidation.
+- Preserve alert priority, audio generation, playback, repair, reports, CSV, reset, and UI behavior.
+- Run all P0 tests first, then backend typecheck/build/test, isolated runtime checks, health checks, namespace checks, shutdown checks, and the Phase 1–4 regression suite.
+
+Authentication/session boundary cleanup and lifecycle error handling are addressed in P1A only where required for the backend runtime boundary. Reporting error/type boundaries are addressed in P2. Frontend request/error handling and `AlertProvider` type boundaries are addressed in P1B/P2. Focused unused-import and TypeScript cleanup is deferred to P4 unless required to safely complete an earlier slice.
+
+## Phase 5 P1A — Backend Runtime and Lifecycle Modularization
+
+**Status:** COMPLETE — waiting for separate P1B approval  
+**Scope:** Express composition, Socket.IO composition, tenant audio coordination, and backend runtime/lifecycle ownership only. No frontend source, schema, dependency, configuration, credential, audio-file, or legacy global-pipeline changes were made.
+
+### Exact P1A files
+
+#### Created
+
+- `backend/app/createApp.ts`
+  - Owns Express construction, middleware order, static assets, health endpoints, REST route registration, and error middleware.
+- `backend/realtime/createSocketServer.ts`
+  - Owns Socket.IO server creation, CORS options, `/monitor`, `/presence`, and default namespace rejection wiring.
+- `backend/service/tenantAudioCoordinator.ts`
+  - Owns tenant-scoped audio queue work, cache checks, generation, tenant notifications, bounded repair scheduling, and startup/client reactivation recovery.
+- `backend/runtime/createRuntime.ts`
+  - Owns the runtime lifecycle entry point and disposal boundary.
+- `backend/runtime/lifecycle.ts`
+  - Owns tenant monitoring initialization/polling, session revalidation timer, session event listeners, and lifecycle cleanup.
+
+#### Modified
+
+- `backend/server.ts`
+  - Remains the composition entry point for the unchanged legacy global pipeline.
+  - Delegates Express, Socket.IO, tenant audio, and runtime lifecycle composition to the new modules.
+  - Retains legacy global alert state, polling, root connection behavior, audio behavior, startup logging, shutdown sequencing, and signal handlers.
+- `backend/tests/phase5SocketAndLifecycle.test.ts`
+  - Added two isolated composition tests for the extracted Express health contracts and Socket.IO namespace wiring.
+- `docs/IMPLEMENTATION_PLAN.md`
+  - Records the verified P1A implementation and updated P1B proposal.
+
+No files were moved or removed.
+
+### Before and after backend structure
+
+**Before**
+
+```text
+backend/
+  server.ts                         # Express, Socket.IO, tenant audio,
+                                    # tenant polling, session lifecycle,
+                                    # legacy global pipeline, shutdown
+  session/
+    monitoringNamespace.ts
+    presence.ts
+  service/
+    audioQueue.ts
+    tenantMonitoringEngine.ts
+    gracefulShutdown.ts
+```
+
+**After**
+
+```text
+backend/
+  app/
+    createApp.ts                    # Express composition
+  realtime/
+    createSocketServer.ts           # Socket.IO composition
+    rootNamespacePolicy.ts          # existing P0 root rejection seam
+  runtime/
+    createRuntime.ts                # runtime entry point
+    lifecycle.ts                    # polling/session lifecycle ownership
+    readiness.ts                    # existing P0 readiness seam
+  service/
+    tenantAudioCoordinator.ts       # tenant audio ownership
+    audioQueue.ts
+    tenantMonitoringEngine.ts
+    gracefulShutdown.ts
+  server.ts                         # thin composition root plus unchanged
+                                    # legacy global pipeline
+```
+
+### Server size
+
+- Before P1A: **927 lines** (`backend/server.ts`).
+- After P1A: **628 lines** (`backend/server.ts`).
+- Reduction: **299 lines**.
+
+The reduction is from moving approved composition/lifecycle responsibilities only. The remaining server code intentionally contains the untouched legacy global alert pipeline and its compatibility behavior.
+
+### Extracted responsibilities
+
+#### `createApp.ts`
+
+- CORS, Helmet, request logging, request ID, redaction, JSON body parsing.
+- Audio route and static asset registration.
+- Root, live-health, and readiness-health contracts.
+- Report, authentication, weekly report, dashboard, client, user, unknown-event, and reset routes.
+- Existing HTTP error middleware placement.
+- Deferred callback references preserve the original dependency initialization sequence without changing route contracts.
+
+#### `createSocketServer.ts`
+
+- Socket.IO server options and CORS.
+- `/presence` installation.
+- `/monitor` installation.
+- Default namespace authentication attempt and explicit root isolation rejection through the P0 `rootNamespacePolicy.ts` seam.
+
+#### `tenantAudioCoordinator.ts`
+
+- Tenant-keyed audio queue work.
+- Active-alert recheck before filesystem probing and TTS.
+- Existing audio cache reuse.
+- Tenant-scoped ready/error notification.
+- Queue-full reporting and bounded repair scheduling.
+- Startup and reactivation recovery.
+
+#### `createRuntime.ts` and `lifecycle.ts`
+
+- Exactly one tenant monitoring initialization/polling lifecycle per runtime instance.
+- Tenant polling readiness and database-readiness callbacks.
+- Session validation timer ownership and cleanup.
+- Session, user, client revocation, and client activation listeners.
+- Tenant state deactivation/reactivation and tenant audio recovery.
+- Idempotent disposal of lifecycle timers and listeners.
+
+### Startup comparison
+
+**Before**
+
+1. Construct repositories and monitoring selection state.
+2. Start database connection/schema verification.
+3. Register Express middleware and REST routes inline.
+4. Create HTTP and Socket.IO servers inline.
+5. Install `/presence`, `/monitor`, and root rejection inline.
+6. Construct tenant engine and inline tenant audio coordination.
+7. Subscribe tenant events.
+8. Start tenant initialization and polling.
+9. Register root compatibility connection behavior.
+10. Register session lifecycle listeners and validation timer.
+11. Register shutdown handlers and listen on the configured port.
+
+**After**
+
+1. Construct repositories, selections, and tenant engine.
+2. Start the same database connection/schema verification.
+3. `createApp()` registers the same Express middleware, routes, health endpoints, and error handler.
+4. Create the HTTP server.
+5. `createSocketServer()` installs the same namespaces and root rejection.
+6. Construct the tenant audio coordinator and subscribe tenant events.
+7. `createRuntime()` installs lifecycle listeners and starts the same tenant initialization/polling sequence.
+8. Register the unchanged root compatibility connection behavior.
+9. Register the same graceful-shutdown steps and listen on the configured port.
+
+No new runtime instance, duplicate tenant poller, duplicate session validation timer, or duplicate lifecycle listener is created by the extracted composition path.
+
+### Shutdown comparison
+
+The existing shutdown step order remains:
+
+1. Mark shutdown and stop poller/timers; dispose bounded audio repair.
+2. Await in-flight legacy alert and tenant engine operations.
+3. Await audio queue idle.
+4. Dispose monitoring and presence listeners.
+5. Close HTTP and Socket.IO.
+6. Close database pools.
+
+P1A changes only the ownership call: runtime lifecycle disposal now clears its tenant polling timer, session validation timer, and session event listeners; the existing graceful shutdown order and `createGracefulShutdown` semantics remain unchanged.
+
+### Incremental test results
+
+| Extraction checkpoint | Result |
+|---|---|
+| Step 1 — Express composition | **PASS — 22/22 existing P0 tests** |
+| Step 2 — Socket.IO composition | **PASS — 22/22 existing P0 tests** |
+| Step 3 — Tenant audio coordinator | **PASS — 22/22 existing P0 tests** |
+| Step 4 — Runtime/lifecycle extraction | **PASS — 22/22 existing P0 tests** |
+| Step 5 — Final regression suite | **PASS — 4 files, 24 passed, 0 failed, 0 skipped** |
+
+The final suite includes the original 22 assertions/tests plus:
+
+- Extracted Express composition health contract wiring.
+- Extracted Socket.IO `/monitor` and `/presence` namespace wiring.
+
+No existing assertion was weakened, deleted, or skipped.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| Backend `npm test` | **PASS — 4 files, 24 passed, 0 failed, 0 skipped** |
+| Backend `npm run typecheck` | **PASS** |
+| Backend `npm run build` | **PASS** |
+| Frontend `npx tsc --noEmit` | **PASS** |
+| Frontend `npm run lint` | **PASS with the existing TanStack Virtual warning at `frontend/src/components/Reports.tsx:201`** |
+| Frontend `npm run build` | **PASS with existing large-chunk warnings** |
+| Isolated composition checks | **PASS — Supertest app object and closed Socket.IO server; no listener opened** |
+| Live application interruption | **NONE** |
+| Live database access | **NONE** |
+
+The tests use synthetic repositories, mocked pools/transports, in-memory state, and a closed in-process HTTP server. They do not access or mutate `ncb_esp`.
+
+### P1A security and preservation verification
+
+- Root namespace remains explicitly rejected.
+- `/monitor` and `/presence` remain authenticated and separate.
+- Tenant monitoring delivery and audio callbacks remain delegated to the existing tenant-scoped modules.
+- Report, reset, audio, session, and unknown-event route contracts remain mounted with the same server-side authorization dependencies.
+- Existing queue capacity, duplicate suppression, repair attempts, deadlines, cache reuse, and tenant-scoped notifications remain in effect.
+- Existing startup, readiness, shutdown, signal, and legacy global-pipeline behavior remains in `server.ts`.
+- No frontend source or UI/layout/theme behavior changed; no screenshots were required.
+- No dependency, package, configuration, schema, index, record, credential, or audio-file changes were made.
+
+### Remaining risks and NOT TESTED scenarios
+
+- Real MariaDB connectivity, schema validation, transaction behavior, and live `ncb_esp` ingestion remain untested in P1A.
+- Real Socket.IO network handshakes, browser reconnects, and transport upgrades remain untested.
+- Real TTS providers, filesystem races, playback, browser media permissions, and audio-device behavior remain untested.
+- Real startup under a failed database, repeated retry timing, and process-signal shutdown remain isolated-only.
+- The unchanged legacy global pipeline remains in the composition root by explicit protection and has not been removed, relocated, or reactivated.
+- Browser navigation/UI regression was not rerun because P1A made no frontend or visible UI changes.
+
+## Updated P1B proposal
+
+P1B is **not started** and requires separate explicit approval.
+
+### Scope
+
+Extract the frontend monitoring internals behind the existing `AlertProvider` context only:
+
+- Pure tenant alert-state transitions and ordering.
+- Authenticated `/monitor` socket adapter and session-ended handling.
+- Shared audio controller/unlock state and authorized playback lifecycle.
+- Existing Live Monitor, Dashboard, Date Range Form, Generated Reports, Code Blue, Audio Locked, Navbar, sidebar, responsive, and theme behavior.
+
+### Intended files
+
+Potentially create:
+
+```text
+frontend/src/context/monitoring/alertState.ts
+frontend/src/context/monitoring/monitorSocket.ts
+frontend/src/context/monitoring/audioController.ts
+frontend/src/context/monitoring/monitoringTypes.ts
+```
+
+Potentially modify:
+
+```text
+frontend/src/context/AlertProvider.tsx
+frontend/src/context/SessionProvider.tsx
+frontend/src/components/LiveMonitor.tsx
+frontend/src/components/DashBoard.tsx
+frontend/src/components/Form.tsx
+frontend/src/components/Reports.tsx
+frontend/src/components/NavBar.tsx
+frontend/src/components/PresenceBridge.tsx
+```
+
+No UI redesign, route change, theme change, new package, audio behavior change, or backend boundary change is proposed. Before implementation, the exact overlap with current shared monitoring continuity must be reviewed and approved. P1B must run the existing backend suite, frontend typecheck/lint/build, Playwright and Chrome DevTools desktop/tablet/mobile light/dark verification, fresh screenshots in `ui-screenshots/`, and obtain explicit UI approval before completion.
+
+#### Deferred Phase 4 improvements — documented only
+
+- Collision-resistant audio filenames.
+- Priority-based TTS generation.
+- Voice-configuration-based cache identity.
+- Audio storage retention policy.
+
+#### Protection confirmation
+
+- Phase 1, Phase 2, and Phase 3 improvements were preserved.
+- No database records, schema, indexes, constraints, credentials, dependencies, configuration values, or existing audio files were modified, deleted, or renamed.
+- No existing UI design was changed.
+- Current pronunciation, alert priority, emergency voice–siren–voice sequence, Code Blue behavior, and Audio Locked fallback were preserved.
+- No Phase 5, commit, push, or deployment was started.
+
+## Phase 5 P1B — Frontend Monitoring Architecture Extraction
+
+**Status:** COMPLETE — waiting for separate P2 approval  
+**Scope:** Frontend monitoring internals only. The existing `AlertProvider` / `useAlert` compatibility facade remains in place. No backend source, REST contract, Socket.IO contract, consumer component, CSS, theme, route, navigation, dependency, configuration, credential, database, or audio-file changes were made.
+
+### Exact P1B files
+
+#### Created
+
+- `frontend/src/context/monitoring/alertState.ts`
+  - Pure alert source identity, playback identity, priority ordering, event merge/removal, snapshot reconciliation, terminal-event handling, and duplicate prevention.
+- `frontend/src/context/monitoring/monitorSocket.ts`
+  - Authenticated `/monitor` Socket.IO adapter, event normalization, temporary reconnect scheduling, generation checks, and listener cleanup.
+- `frontend/src/context/monitoring/audioController.ts`
+  - Shared unlock state, browser autoplay fallback, alert playback, Emergency voice–siren–voice sequencing, Code Blue priority, readiness timeout, failure recovery, cancellation, and playback generation guards.
+- `frontend/src/context/monitoring/useMonitoringLifecycle.ts`
+  - Session-scoped socket lifecycle, client selection lifecycle, stale-session protection, reconnect cleanup, and StrictMode-safe resource ownership.
+
+#### Modified
+
+- `frontend/src/context/AlertProvider.tsx`
+  - Reduced to the compatibility facade and report/reset state owner.
+  - Preserves the existing `AlertContextValue` shape and all consuming component APIs.
+- `docs/IMPLEMENTATION_PLAN.md`
+  - Records P1B implementation, verification, screenshots, limitations, and the P2 proposal.
+
+No existing frontend consumer files were modified. No frontend automated test files were added because the frontend package has no Vitest/Jest/React Testing Library setup and adding a test framework would exceed the approved package boundary.
+
+### AlertProvider size
+
+- Before P1B: **917 lines**.
+- After P1B: **325 lines**.
+- Reduction: **592 lines**.
+
+### Extracted responsibilities
+
+#### `alertState.ts`
+
+- Preserves the complete existing alert source identity.
+- Preserves Code Blue → Emergency → Calling priority.
+- Preserves same-source replacement and duplicate suppression.
+- Preserves cancellation, acknowledgement, and reset removal.
+- Preserves snapshot merge behavior, including retention of newer live events.
+- Preserves playback-key generation used by audio readiness and duplicate prevention.
+
+#### `monitorSocket.ts`
+
+- Creates only the authorized `/monitor` socket.
+- Preserves polling/websocket transports, credentials, monitor-tab ID, and event names.
+- Normalizes missing audio values exactly as before.
+- Applies generation guards before every event callback.
+- Preserves temporary-unavailable reconnect behavior.
+- Removes all listeners, timers, and the socket during cleanup.
+
+#### `audioController.ts`
+
+- Preserves automatic unlock based on the real `play()` result.
+- Preserves the Audio Locked / manual ENABLE AUDIO fallback.
+- Preserves Calling, Emergency, and Code Blue ordering.
+- Preserves Emergency voice–siren–voice playback.
+- Preserves cache reuse through the server-provided audio URL.
+- Preserves readiness timeout, audio-ready retry, playback failure reporting, and recovery.
+- Preserves cancellation/interruption behavior through playback and authorization generations.
+
+#### `useMonitoringLifecycle.ts`
+
+- Preserves authenticated session restoration and session-ended precedence.
+- Preserves Super Admin client selection and Client User automatic selection.
+- Captures the session generation at socket creation so stale sockets cannot end a newer session.
+- Prevents duplicate socket ownership and duplicate event subscriptions.
+- Cleans up reconnect timers and listeners on scope changes, logout, and unmount.
+- Keeps the provider mounted across normal navigation, preserving one authorized monitoring/audio lifecycle.
+
+### Incremental verification
+
+The unchanged backend suite was run after each frontend extraction checkpoint and at final completion:
+
+| Extraction checkpoint | Result |
+|---|---|
+| Step 1 — Alert state utilities | **PASS — 24 backend tests** |
+| Step 2 — Monitoring socket adapter | **PASS — 24 backend tests** |
+| Step 3 — Audio controller | **PASS — 24 backend tests** |
+| Step 4 — Monitoring lifecycle | **PASS — 24 backend tests** |
+| Final regression | **PASS — 4 files, 24 passed, 0 failed, 0 skipped** |
+
+Frontend verification:
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | **PASS** |
+| `npm run lint` | **PASS with the existing TanStack Virtual warning at `frontend/src/components/Reports.tsx:201`** |
+| `npm run build` | **PASS with existing large-chunk warnings** |
+| Backend production source changes | **NONE in P1B** |
+
+### GUI verification and screenshots
+
+Screenshots were captured directly in the project-root `ui-screenshots/` directory:
+
+- `phase5-p1b-login-light-desktop.png`
+- `phase5-p1b-login-light-tablet.png`
+- `phase5-p1b-login-dark-tablet.png`
+- `phase5-p1b-login-dark-mobile.png`
+- `phase5-p1b-login-light-mobile.png`
+- `phase5-p1b-calling-light-desktop.png`
+- `phase5-p1b-calling-synthetic-light-desktop.png`
+- `phase5-p1b-emergency-synthetic-light-desktop.png`
+- `phase5-p1b-emergency-synthetic-dark-mobile.png`
+- `phase5-p1b-emergency-synthetic-light-tablet.png`
+- `phase5-p1b-code-blue-light-desktop.png`
+- `phase5-p1b-audio-locked-light-desktop.png`
+
+The visible synthetic fixture verified:
+
+- End-user login navigation.
+- Authenticated `/monitor` connection and active-alert rendering.
+- Calling alert rendering.
+- Emergency priority above Calling.
+- Code Blue priority and original fullscreen presentation.
+- Audio Locked fallback and visible manual ENABLE AUDIO interaction.
+- Light/dark and desktop/tablet/mobile rendering.
+
+The fixture used a temporary local mock HTTP/Socket.IO service with synthetic identity and alerts, served outside the repository. It did not access MariaDB, `ncb_esp`, credentials, or the running application.
+
+Chrome/Playwright evidence included successful synthetic `/api/auth/me` and Socket.IO polling requests on the isolated fixture. The browser console also reported pre-existing external image blocking and Ant Design `dropdownRender` deprecation warnings; these were not introduced by P1B. Earlier unauthenticated navigation against the normal Vite proxy correctly returned `401` for `/api/auth/me`.
+
+### Remaining risks and NOT TESTED scenarios
+
+- No real backend session, MariaDB, `ncb_esp`, or production Socket.IO namespace was used.
+- Real browser audio decoding, TTS generation, audio-file failure/recovery, and device output remain untested.
+- Real cancellation, acknowledgement, reset-event delivery, and audio interruption were not exercised end-to-end in the synthetic fixture.
+- Real reconnect after network loss and duplicate-prevention across a reconnect were not independently demonstrated.
+- Two real tenants and multi-tab tenant isolation were not exercised with an integrated backend.
+- Client switching during pending real playback was not exercised with a Super Admin session.
+- Navigation across Live Monitor, Dashboard, Date Range Form, and Generated Reports was not exercised with a live authenticated backend; the provider continuity boundary remains unchanged in source.
+- StrictMode duplicate-resource behavior is protected by cleanup/generation code and type/build checks, but was not measured against a production backend transport.
+- No UI redesign or visible styling change was made; screenshots are compatibility evidence, not a new UI approval request.
+
+## P1B isolated frontend regression addendum
+
+**Status:** COMPLETE — provisional acceptance only; final P1B regression acceptance remains pending. P2 is not started.
+
+The remaining scenarios were run against a new temporary HTTP/Socket.IO fixture outside the repository. The fixture used synthetic identities, tenant-scoped in-memory alerts, controllable disconnects, delayed `alert-audio-ready`, reset broadcasts, and synthetic audio endpoints. It did not access the live application, database, `ncb_esp`, credentials, or existing audio files.
+
+### Result classification
+
+#### PASS — visibly verified
+
+- **Offline/reconnect recovery:** the fixture transport was closed; the visible status changed to `DISCONNECTED`, alerts cleared, and the client reconnected with a fresh snapshot.
+- **Temporary monitoring-unavailable recovery:** the visible reconnect state appeared and the existing 2-second reconnect path restored `CONNECTED`.
+- **Duplicate alert prevention after repeated identical events/snapshot:** repeated same-source synthetic events resulted in one visible active card, not duplicate cards.
+- **Cancellation clearing:** a visible active alert was removed after a synthetic `cancel` event.
+- **Acknowledgement clearing:** a visible active alert was removed after a synthetic `acknowledged` event.
+- **Reset Alerts modal and reset event delivery:** the visible modal opened, the visible confirmation cleared active cards, and the fixture recorded the tenant-scoped reset POST.
+- **Code Blue reset:** the visible fullscreen Code Blue overlay opened; its visible reset confirmation cleared the overlay and active state.
+- **Two-client isolation:** independent isolated browser contexts for TENANT-A and TENANT-B displayed only their own synthetic rooms and did not receive the other tenant's events.
+- **Multi-tab socket isolation:** separate tabs maintained separate monitor sockets/tab IDs; tenant-A events did not appear in the tenant-B isolated context. Closing a tab produced a transport disconnect in fixture metrics.
+- **Super Admin client switching:** visible Live Monitor selection changed from TENANT-A to TENANT-B, cleared the previous tenant's cards, and displayed only TENANT-B state.
+- **Stale callback after cancellation:** a delayed synthetic audio-ready event after cancellation did not restore the cancelled room.
+- **Stale callback after reset:** a delayed synthetic audio-ready event after visible Reset Alerts did not restore a cleared room.
+- **Stale callback after client switching:** a delayed TENANT-A audio-ready event after visible switching to TENANT-B did not appear in the selected TENANT-B monitor.
+- **Live Monitor → Dashboard continuity:** visible Dashboard navigation retained `CONNECTED`, the selected tenant, and the active-alert count.
+- **Date Range Form → Generated Reports continuity:** using the visible date fields and Generate Report control reached `/reports`; the page retained `CONNECTED`, the selected tenant, and the active-alert count. The initial `/form` entry was a protected-route test because the existing client navbar has no visible Form link.
+- **Resource cleanup simulation:** route changes, client switching, reconnect cleanup, and tab close produced expected socket disconnects without stale cards. Fixture metrics did not show duplicate listeners on a single socket.
+- **Code Blue priority over Emergency:** after synthetic Emergency followed by Code Blue, the visible Code Blue fullscreen surface was shown.
+
+#### SIMULATED — behavior exercised without audible confirmation
+
+- **Duplicate audio request prevention after reconnect:** the snapshot merge and reconnect path were exercised, and fixture request metrics were collected. Headless browser playback failures caused retries for failed audio resources, so this run does not certify the successful-playback/no-repeat case.
+- **Audio load failure and recovery:** a synthetic missing audio URL produced a visible `Audio playback failed` error and a 404 request; replacing the same alert with a valid synthetic URL produced recovery requests. Actual decoded playback was not observed.
+- **Emergency voice–siren–voice sequencing:** Emergency priority and the Code Blue interruption path were exercised with synthetic voice URLs and the real frontend siren resource path. Request ordering and source implementation were inspected, but the audio device did not audibly confirm voice–siren–voice.
+- **Stale audio callback generation guards:** cancellation, reset, and client-switch delayed callbacks were tested through visible state, but no audible callback was claimed.
+- **Strict cleanup instrumentation:** socket counts and disconnects were recorded across visible navigation, switching, reconnect, and tab closure. This is lifecycle-cleanup evidence, not a React StrictMode replay test.
+
+#### NOT TESTED
+
+- Real backend/MariaDB/`ncb_esp` integration, production Socket.IO authorization, and real tenant rows.
+- Audible speech, siren output, browser codec/device output, TTS generation, or human-observed playback.
+- Successful decoded playback followed by a reconnect, which is required to conclusively certify no duplicate audio request after a healthy reconnect.
+- True React StrictMode effect replay: `frontend/src/main.tsx` does not mount `<StrictMode>`, so this could not be tested without changing production source.
+- Real network loss through the operating system/browser rather than the fixture's controlled transport close.
+
+### Regression findings and proposed corrections
+
+- **No confirmed production regression was identified.**
+- The first reconnect attempt used a fixture-side Socket.IO namespace disconnect, which intentionally prevents automatic reconnection; the fixture was corrected to close the transport and the recovery passed.
+- The first reset attempt used a fixture-side undefined-payload JSON clone, causing a fixture-only HTTP 500; the fixture was corrected and visible reset event delivery passed.
+- Headless browser audio playback consistently reported `Audio playback failed` for synthetic resources. This is an environment/playback-observation limitation, not enough evidence to change production audio logic. No source correction is proposed without a real successful-playback reproduction.
+
+### Additional regression screenshots
+
+Captured directly in the existing project-root `ui-screenshots/` directory:
+
+- `phase5-p1b-regression-reset-modal-light-desktop.png`
+- `phase5-p1b-regression-code-blue-reset-light-desktop.png`
+- `phase5-p1b-regression-code-blue-priority-light-desktop.png`
+- `phase5-p1b-regression-tenant-a-isolation-light-desktop.png`
+- `phase5-p1b-regression-tenant-b-isolation-light-desktop.png`
+- `phase5-p1b-regression-navigation-dashboard-light-desktop.png`
+- `phase5-p1b-regression-navigation-reports-light-desktop.png`
+
+## Phase 5 P2 — Reporting Service and Type Boundaries
+
+**Status:** IMPLEMENTED, VERIFIED, AND ACCEPTED — P3 approved by user
+
+### Completed scope
+
+P2 extracted the reporting repository, pure report-processing service, report types, and strict date validation while preserving the existing transport and authorization boundaries:
+
+- `backend/reporting/reportRepository.ts` now owns the two report queries and typed database access.
+- `backend/reporting/reportService.ts` owns generated-report filtering, event pairing invocation, counts, weekly date ranges, graph points, and today-count metrics.
+- `backend/reporting/reportTypes.ts` owns repository/result/query types.
+- `backend/reporting/reportValidation.ts` owns strict date-only and range validation; `reportDates.ts` remains a compatibility re-export.
+- `backend/controllers/reportController.ts` and `backend/controllers/weeklyReportController.ts` remain transport adapters and retain existing authorization, response, and error contracts.
+- `backend/tests/phase5ReportCharacterization.test.ts` permanently characterizes generated rows, cross-midnight and cross-range pairing, terminal statuses, counts, CSV-compatible fields, weekly boundaries, SQL shape/order/query count, and invalid dates.
+
+### Preservation and architecture comparison
+
+- Generated-report SQL remains one parameterized query with the original explicit 16-column projection, active-client `INNER JOIN`, `c.id = ?` tenant predicate, `n.date <= ?` historical boundary, and `ORDER BY date ASC, time ASC, sno ASC`.
+- Weekly SQL remains one parameterized query with the original projection, active-client join, `c.id = ?` tenant predicate, `WHERE n.date BETWEEN ? AND ?`, and the same ordering.
+- Generated reports still pair historical events through the requested end date before applying overlapping date-range filtering.
+- Controllers decreased from 149 to 61 lines for generated reports and from 175 to 44 lines for weekly reports. The extracted boundaries are `55` lines repository, `148` lines service, `43` lines types, and `10` lines validation.
+- No frontend production source, schema, records, dependencies, routes, Socket.IO contracts, audio behavior, reset behavior, or tenant authorization rules were changed in P2.
+
+### Verification
+
+- Backend focused characterization: 5/5 passed.
+- Backend regression suite: 29/29 tests passed (24 existing regression tests plus 5 permanent characterization tests).
+- Backend `npm run typecheck`: passed.
+- Backend `npm run build`: passed.
+- Frontend `npx tsc --noEmit`: passed.
+- Frontend `npm run lint`: passed with the existing TanStack Virtual incompatible-library warning only.
+- Frontend `npm run build`: passed.
+- Isolated synthetic Playwright verification entered through the visible login flow and verified Client User dashboard/date-range/generated report, summary cards, table rows, empty state, error state, CSV activation, selected-client Super Admin weekly report, and selected-client generated report. No live database, credentials, `ncb_esp` records, or application process were used.
+- Screenshots saved directly in `ui-screenshots/`: `phase5-p2-reporting-super-admin-dark-desktop.png`, `phase5-p2-reporting-super-admin-dark-generated.png`, `phase5-p2-reporting-super-admin-dark-mobile.png`, `phase5-p2-reporting-super-admin-light-tablet.png`, `phase5-p2-reporting-empty-client-dark-desktop.png`, and `phase5-p2-reporting-error-client-dark-desktop.png`.
+
+### Known limitations
+
+- Browser verification used a temporary synthetic HTTP/Socket.IO fixture, so it verifies rendered navigation and frontend compatibility, not real SQL execution or live database contents.
+- P2's CSV limitation was closed during P3 Step 1: the actual Blob was captured and decoded. It matched the expected 17 headers, descending row order, formatted values, two-row count, Tenant A-only values, `text/csv;charset=utf-8;` type, and filename `Tamsen Alert Reports - ( 01-12-2026 - 19-12-2026 ).csv`.
+- Real database query execution, live audio, OS-level network loss, production backend integration, and true React StrictMode verification remain deferred to Phase 6 as previously approved.
+
+### P3 decision
+
+P2 was accepted by the user and P3 UI Modularization was explicitly approved. P3 implementation and verification are recorded below.
+
+## Phase 5 P3 — UI Modularization
+
+**Status:** IMPLEMENTED AND VERIFIED — awaiting explicit UI and phase approval before P4
+
+### Scope and extracted responsibilities
+
+P3 changed only frontend component boundaries. Monitoring lifecycle, `AlertProvider`, `useAlert`, audio controller, API/Socket.IO contracts, backend source, schema, records, dependencies, and visual design were preserved.
+
+- `frontend/src/components/AlertCard.tsx` owns one alert's existing icon, location, room, timestamp, device image, theme, and responsive markup.
+- `frontend/src/components/AlertGrid.tsx` owns the existing grid sizing and alert-card mapping.
+- `frontend/src/components/MonitorState.tsx` owns the existing select-client, disconnected, audio-checking, and Audio Locked/ENABLE AUDIO states.
+- Existing `CodeBlueAlert.tsx` and `ResetConfirmModal.tsx` were reused unchanged.
+- `frontend/src/components/ReportForm.tsx` owns the existing date-range form presentation; `Form.tsx` remains its route-level wrapper.
+- `frontend/src/components/ReportTable.tsx` owns the existing virtualized report table, columns, row selection, formatting, and scrolling.
+- `frontend/src/components/ReportCsvExport.tsx` owns the existing PapaParse mapping, Blob creation, filename, and CSV success/error feedback.
+- Existing `AlertCounts.tsx` was reused for report summary cards.
+- `frontend/src/hooks/useReportRequest.ts` owns the shared date-report request lifecycle, session-generation guard, stale-response protection, loading/error handling, tenant `clientId` query propagation, and navigation.
+- `Form.tsx` and `Reports.tsx` remain route-level composition shells.
+
+### Before/after structure and line counts
+
+Before:
+
+```text
+frontend/src/App.tsx                       319 lines
+frontend/src/components/Form.tsx           238 lines
+frontend/src/components/Reports.tsx        528 lines
+frontend/src/components/CodeBlueAlert.tsx  existing shared component
+frontend/src/components/ResetConfirmModal.tsx existing shared component
+```
+
+After:
+
+```text
+frontend/src/App.tsx                       185 lines
+frontend/src/components/AlertCard.tsx       82 lines
+frontend/src/components/AlertGrid.tsx       29 lines
+frontend/src/components/MonitorState.tsx    46 lines
+frontend/src/components/Form.tsx             6 lines
+frontend/src/components/ReportForm.tsx      92 lines
+frontend/src/components/Reports.tsx         76 lines
+frontend/src/components/ReportCsvExport.tsx 73 lines
+frontend/src/components/ReportTable.tsx    101 lines
+frontend/src/hooks/useReportRequest.ts     123 lines
+```
+
+The report route surfaces decreased from 766 combined lines to 588 across the two shells and their shared request boundary. Monitoring `App.tsx` decreased by 134 lines while its extracted card/grid/state boundaries total 157 lines. The added lines are structural boundaries only; no new visual behavior or business logic was introduced.
+
+### Verification
+
+- Step 1 actual CSV Blob verification passed before implementation and again after extraction.
+- Captured Blob type: `text/csv;charset=utf-8;`.
+- Captured headers: 17 expected columns, including `S.No`, `Date`, `Location`, `Room`, `DeviceType`, status/time fields, duration, employee number/name, and designation.
+- Captured rows remained descending by report display order: Toilet Module acknowledgement first, Bed Module cancellation second.
+- Captured values and formatted durations/times matched the synthetic API response and existing UI.
+- Filename matched exactly: `Tamsen Alert Reports - ( 01-12-2026 - 19-12-2026 ).csv`.
+- Tenant isolation check showed only `Synthetic A`/Tenant A values in the authorized Client User response and CSV; no other tenant values were present.
+- Backend regression suite after each extraction checkpoint and final run: **29/29 passed**.
+- Frontend TypeScript: passed.
+- Frontend lint: passed with the existing TanStack Virtual incompatible-library warning, now reported at the extracted `ReportTable` boundary.
+- Frontend production build: passed; the existing large-chunk warning remains.
+- Playwright visibly verified Client User monitoring, alert card/grid, Audio Locked and ENABLE AUDIO, Code Blue fullscreen presentation, reset modal, dashboard weekly summary, report form, generated report, report table, CSV download, selected-client Super Admin weekly reporting, light/dark themes, desktop/tablet/mobile viewports, and navigation through visible controls.
+- Before/after screenshots saved directly under `ui-screenshots/`:
+  - `phase5-p3-before-client-report-csv-dark-desktop.png`
+  - `phase5-p3-after-client-report-csv-dark-desktop.png`
+  - `phase5-p3-after-client-report-dark-mobile.png`
+  - `phase5-p3-after-client-report-light-tablet.png`
+  - `phase5-p3-after-alert-grid-light-tablet.png`
+  - `phase5-p3-after-code-blue-fullscreen-dark-desktop.png`
+  - `phase5-p3-after-reset-modal-dark-desktop.png`
+
+### Visual and functional comparison
+
+The before/after report screenshots retained the same Navbar, summary-card geometry, table columns, colors, typography, spacing, table scroll behavior, CSV button, and responsive overflow behavior. The monitoring screenshot retained the same active alert card presentation, light-theme imagery, Audio Locked fallback, Code Blue fullscreen layout, and reset modal. No layout, theme, route, animation, icon, or button redesign was made.
+
+### Known limitations
+
+- GUI verification used a temporary synthetic HTTP/Socket.IO fixture; real MariaDB query execution remains deferred to Phase 6.
+- The fixture verified Tenant A-only report data and selected-client routing, but did not use two real database tenants or real production authorization.
+- External healthcare image hosts were blocked by the browser environment in some login surfaces; existing fallback behavior remains unchanged.
+- Real audio playback, OS-level network loss, production backend integration, and true React StrictMode verification remain deferred to Phase 6.
+
+### Updated P4 proposal
+
+P4 was explicitly approved by the user. The implementation and verification are recorded below.
+
+## Phase 5 P4 — Focused Frontend Type Safety and Maintainability
+
+**Status:** IMPLEMENTED, VERIFIED, AND ACCEPTED — Phase 5 closed by user
+
+### Step 1 investigation findings
+
+- `ClientsPage.tsx`, `UsersPage.tsx`, `UnknownEventsPage.tsx`, and `ReportsOverviewPage.tsx` each declared a local pass-through `request<T>` wrapper around the already typed `apiRequest<T>`. These wrappers added no cancellation, authentication, or error behavior and obscured the shared request boundary.
+- `ClientsPage.tsx`, `UsersPage.tsx`, and `UnknownEventsPage.tsx` repeated the same summary-card DOM structure, status classes, loading behavior, and responsive grid mapping. Only labels, values, icons, tones, and the desktop column span differed.
+- Management response interfaces were duplicated locally and were not reusable across the affected pages.
+- `ClientsPage.tsx` and `UsersPage.tsx` used broad `body: object` mutation payloads and asserted status shapes in success callbacks.
+- `UsersPage.tsx` asserted arbitrary API issue field names to `keyof UserFields` without first narrowing the runtime string.
+- `UnknownEventsPage.tsx` cast the date-range callback value to a tuple instead of handling the nullable callback value.
+- `LoginPage.tsx` asserted the login error shape even though the shared API client already exposes `ApiError`.
+
+No generic CRUD framework, API contract change, business-rule change, or new request abstraction was justified.
+
+### Corrections and abstractions
+
+- Added `frontend/src/components/AdminSummaryCards.tsx` as the focused reusable renderer for the existing management summary-card markup. It preserves the existing card classes, icons supplied by each page, loading behavior, responsive breakpoints, and tones.
+- Added `frontend/src/types/admin.ts` for shared `AdminClient`, `AdminUser`, client-option, list-response, and unknown-event interfaces plus status/classification unions.
+- Replaced the four no-op `request<T>` wrappers with direct `apiRequest<T>` calls.
+- Replaced broad client and user mutation payloads with discriminated unions. Endpoint, HTTP method, body shape, success messages, and mutation behavior remain unchanged.
+- Added a runtime field-name guard before applying server validation issues to the User form.
+- Replaced unsafe date-range and login-error assertions with nullable handling and `ApiError` narrowing.
+- Added defensive optional access for management summary values. This preserves the approved response interfaces while preventing a malformed/partial response from crashing the card renderer; the existing table/error behavior remains unchanged.
+
+### Before/after code examples
+
+Before:
+
+```tsx
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+	return apiRequest<T>(url, init);
+}
+
+const cards = [
+	{ label: "Total Clients", value: query.data?.summary.totalClients, tone: "primary" },
+	// repeated card DOM in each page
+];
+```
+
+After:
+
+```tsx
+const query = useQuery({
+	queryFn: () => apiRequest<AdminClientListResponse>(url),
+});
+
+<AdminSummaryCards
+	cards={cards.map((card) => ({ ...card, icon: <ApartmentOutlined /> }))}
+	loading={query.isLoading}
+	xlSpan={8}
+/>
+```
+
+The shared component is intentionally narrow: it centralizes only identical presentation markup and does not own query state, mutation behavior, authorization, or page-specific actions.
+
+### Changed files
+
+Created:
+
+- `frontend/src/components/AdminSummaryCards.tsx`
+- `frontend/src/types/admin.ts`
+
+Modified:
+
+- `frontend/src/pages/ClientsPage.tsx`
+- `frontend/src/pages/UsersPage.tsx`
+- `frontend/src/pages/UnknownEventsPage.tsx`
+- `frontend/src/pages/ReportsOverviewPage.tsx`
+- `frontend/src/pages/LoginPage.tsx`
+- `docs/IMPLEMENTATION_PLAN.md`
+
+Removed: none.
+
+No backend production source, API/Socket.IO contract, database, dependency, credential, configuration, audio file, or legacy pipeline was changed for P4. Existing uncommitted backend/frontend changes from earlier approved phases remain untouched.
+
+### Verification
+
+- Backend regression suite after the extraction checkpoint and final P4 changes: **29/29 passed**.
+- Frontend TypeScript: passed.
+- Frontend production build: passed.
+- Frontend lint: passed with the pre-existing TanStack Virtual warning at `frontend/src/components/ReportTable.tsx:40`; no new lint errors or warnings were introduced.
+- Visible Playwright verification used the real Super Admin login entry and visible Navbar/sidebar/mobile drawer controls.
+- Verified Clients page, Users page, Unknown Events page, active navigation, management search/filter controls, pagination/table rendering, Add Client form open/cancel, Client Details modal, mobile navigation drawer, light/dark theme toggle, desktop and mobile responsive layouts, loading/error/empty rendering, and authorized synthetic fixture behavior.
+- Existing monitoring/reporting/CSV behavior was not changed; the P3 regression suite and final frontend build continued to pass.
+- Screenshots saved directly in `ui-screenshots/`:
+  - `phase5-p4-clients-dark-desktop.png`
+  - `phase5-p4-users-dark-desktop.png`
+  - `phase5-p4-unknown-events-dark-desktop.png`
+  - `phase5-p4-unknown-events-light-mobile.png`
+  - `phase5-p4-client-form-light-mobile.png`
+  - `phase5-p4-client-details-light-mobile.png`
+
+### Known limitations and NOT TESTED
+
+- Management GUI verification used the existing synthetic HTTP/Socket.IO fixture; real MariaDB execution and production authorization remain deferred to Phase 6.
+- The fixture did not provide complete summary payloads for every management endpoint; this exposed and verified the new defensive partial-response handling, but it does not replace real backend contract verification.
+- Synthetic mutation scenarios were not executed to avoid creating fixture records; create/edit/activation/deactivation, password reset, and force logout controls were rendered but not submitted. Existing backend tests remain the automated regression gate.
+- True two-tenant database isolation, real session revocation, real audio playback, OS-level network loss, and StrictMode behavior remain NOT TESTED in P4.
+- Existing external image blocking, Ant Design `Alert.message` deprecation noise, and the TanStack Virtual React Compiler warning remain documented.
+
+### Complete Phase 5 summary
+
+P2 characterization and actual CSV Blob verification passed. P3 modularized monitoring and reporting boundaries without changing behavior. P4 centralized genuine management presentation/type seams and removed unsafe assertions without changing contracts or business rules. Phase 5 is complete and accepted, with all documented limitations carried into the Phase 6 plan.
+
+### Detailed Phase 6 verification proposal
+
+Phase 6 should remain separate and requires explicit approval. Proposed scope:
+
+1. Controlled local MariaDB integration verification using the authorized ignored `credential.md` instructions and a backup, without mutating `ncb_esp` schema/data.
+2. Verify the four approved tables/44 columns, tenant-safe management queries, report queries, unknown-event classification, reset scope, session expiry, Force Logout, and deactivation behavior against real database records.
+3. Run the full backend regression suite plus focused real-database integration checks, then clean only test-created records and verify pre-existing records remain unchanged.
+4. Run end-user Playwright navigation from login through Super Admin management, reports, monitoring, tenant selection, refresh, protected routes, mobile drawer, both themes, and error/network states.
+5. Use Chrome DevTools to inspect console/network failures, Socket.IO authorization, request cancellation, and performance on desktop/tablet/mobile.
+6. Capture fresh screenshots in `ui-screenshots/`, document all real-database and browser limitations, and stop for explicit Phase 6 approval before any later phase, commit, push, or deployment.
+
+## Phase 6 — Read-Only Investigation and Final Verification Proposal
+
+**Status:** PROPOSED ONLY — awaiting explicit approval; no Phase 6 tests or database access have started
+
+### Phase 6 objective
+
+Perform the final local verification of the approved multi-tenant application against the existing MariaDB environment and controlled synthetic clients/users, without changing application functionality, schema, dependencies, credentials, configuration, or existing records. This phase is verification only; any defect requiring a business-rule, architecture, schema, package, authentication-policy, tenant-isolation, UI, audio, or alert-behavior change stops for separate approval.
+
+### Mandatory safety restrictions
+
+1. Read the ignored project-root `credential.md` immediately before database setup. Never print it, copy credentials into commands, logs, screenshots, tests, source, or documentation. Credentials remain only in `backend/.env`.
+2. Confirm the target database, MariaDB host, user, and backup destination before connecting. Do not connect to production or an unknown database.
+3. Create and verify a backup before any controlled mutation. If backup verification fails, stop.
+4. Treat `ncb_esp` as immutable. Do not insert, update, delete, truncate, replay, acknowledge, reset, or alter its schema, indexes, data, ordering, or pairing during Phase 6.
+5. Do not add tables, columns, indexes, audit records, packages, fixture dependencies, or configuration. The application remains exactly four tables/44 columns.
+6. Use unique synthetic identifiers with a `PH6_` prefix for permitted `clients`, `users`, and `user_sessions` test records only. Never reuse existing client codes, emails, IDs, event values, or employee data.
+7. Keep mutation scenarios in explicit transactions where supported, record inserted primary keys, and clean up only records created by the current run. Never issue broad cleanup predicates such as `DELETE FROM users`.
+8. Before and after cleanup, compare protected baseline counts and row fingerprints for all pre-existing records. Any mismatch stops the phase and triggers restoration from the verified backup only after user approval.
+9. Do not trigger live alerts, TTS, Code Blue, or real-user notifications. Real audio tests use the isolated browser/audio harness and synthetic socket events only.
+10. Use the existing packages and scripts. Do not install packages or alter lockfiles. Do not commit, push, deploy, or modify production configuration.
+
+### Isolated test infrastructure
+
+The approved setup will contain:
+
+- The existing local `curovox_multi_tenant` MariaDB database, accessed through MySQL MCP and the existing backend configuration.
+- A verified pre-test backup stored outside source control, with its path recorded privately in the test log.
+- A temporary Phase 6 test-run identifier, for example `PH6_20261219_<run-id>`, used in synthetic client codes and test email addresses.
+- The existing backend and frontend packages run from their own directories:
+
+```powershell
+Set-Location .\backend
+npm run typecheck
+npm run build
+
+Set-Location ..\frontend
+npx tsc --noEmit
+npm run lint
+npm run build
+```
+
+- Playwright browser contexts for Super Admin, Client User Tenant A, Client User Tenant B, unauthenticated access, and an expired/revoked session. Contexts must remain isolated; no storage or React state is edited by the test.
+- Chrome DevTools attached to the actual browser pages for console, network, WebSocket, performance, and media inspection.
+- A temporary Node-based test harness using only already-installed dependencies. It may create synthetic HTTP/socket events in memory, but must not write `ncb_esp`.
+
+The harness may be created after approval under a clearly marked temporary path and removed after verification. If a permanent test file or dependency is needed, stop and request approval.
+
+### Gate 0 — Baseline and backup
+
+**Commands/tools**
+
+```powershell
+Get-Content .\credential.md
+Set-Location .\backend
+npm run typecheck
+npm run build
+Set-Location ..\frontend
+npx tsc --noEmit
+npm run lint
+npm run build
+```
+
+Use MySQL MCP for read-only metadata and baseline queries:
+
+```sql
+SELECT DATABASE(), VERSION();
+SHOW TABLES;
+SHOW CREATE TABLE clients;
+SHOW CREATE TABLE users;
+SHOW CREATE TABLE user_sessions;
+SHOW CREATE TABLE ncb_esp;
+SELECT TABLE_NAME, TABLE_ROWS
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE()
+ORDER BY TABLE_NAME;
+```
+
+Create the backup with the local MariaDB tooling using credentials supplied through the existing environment, never inline:
+
+```powershell
+mariadb-dump --single-transaction --routines --triggers --databases curovox_multi_tenant > <private-phase6-backup>.sql
+mariadb --database curovox_multi_tenant --execute "CHECKSUM TABLE clients, users, user_sessions, ncb_esp"
+```
+
+**Acceptance criteria**
+
+- The target is the intended local MariaDB database.
+- Exactly four application tables and 44 approved columns are confirmed.
+- Backup exits successfully and is independently readable/verifiable.
+- Baseline counts, minimum/maximum IDs, and protected-row fingerprints are captured privately.
+- No application service or browser test starts before these checks pass.
+
+### Gate 1 — Schema, records, and read-only database integrity
+
+**Scenarios**
+
+1. Verify exact table names, columns, types, nullability, indexes, and constraints against approved requirements.
+2. Confirm `ncb_esp` row count, `sno` ordering properties, and event-pairing fields using read-only aggregate queries.
+3. Confirm no Phase 6 records exist before setup using the unique run prefix.
+4. Verify report and unknown-event queries can read existing records without mutating them.
+
+**Acceptance criteria**
+
+- Schema remains exactly four tables/44 columns.
+- No pre-existing row changes occur.
+- `ncb_esp` is never written.
+- Any mismatch is documented and execution stops; no repair is attempted.
+
+### Gate 2 — Authentication, session, and authorization
+
+**Scenarios**
+
+1. Super Admin login succeeds only through `/super-admin`; Client User login succeeds only through `/login`.
+2. Login remains silent and does not unlock monitoring audio.
+3. Invalid credentials, missing fields, rate limiting, malformed credentials, and unauthorized role/client combinations return the existing error behavior.
+4. Verify secure cookie attributes, CSRF behavior for state-changing requests, session creation, fixed seven-day expiry, logout, refresh restoration, and session-ended precedence.
+5. Verify protected routes, invalid routes, deep links, direct unauthorized URLs, back navigation, and refresh from the real entry pages.
+6. Verify Force Logout and user/client deactivation revoke already-connected sessions server-side.
+
+**Acceptance criteria**
+
+- No protected API, report, Socket.IO namespace, audio, reset, or management surface is accessible without the correct server-side identity.
+- Client identity cannot be changed by editing query parameters, request bodies, headers, or frontend state.
+- Expired, logged-out, force-logged-out, and deactivated sessions cannot reconnect or continue receiving tenant data.
+- Cookies/tokens/passwords are not exposed in logs, screenshots, URLs, or browser-visible application content.
+
+### Gate 3 — MariaDB tenant isolation and API boundaries
+
+**Controlled setup**
+
+After Gate 0 passes, create only two synthetic clients and the minimum synthetic users needed for this run, for example:
+
+- `PH6_TENANT_A_<run-id>`
+- `PH6_TENANT_B_<run-id>`
+- one active user and one inactive user per tenant
+- one Super Admin identity only if the existing local fixture does not already provide one
+
+Use parameterized SQL through MySQL MCP. Record created IDs and do not touch `ncb_esp`.
+
+**Scenarios**
+
+1. Client User A can retrieve only Tenant A monitoring/report/dashboard data.
+2. Client User B can retrieve only Tenant B data.
+3. Forged `clientId`, `client_code`, report ranges, reset requests, Socket.IO selection messages, and direct resource IDs cannot cross tenants.
+4. Super Admin can select an active tenant, but selected-client state is server-authorized and cannot expose unrelated data.
+5. Inactive clients/users are excluded from active monitoring and login eligibility.
+6. Unknown Events includes only missing, invalid, or matched-inactive events and excludes valid active-tenant events.
+7. Verify database, API, active-state, Socket.IO, audio, report, and reset authorization independently.
+
+**Acceptance criteria**
+
+- Every cross-tenant attempt is rejected or returns an empty authorized result according to the existing contract.
+- No Tenant A value appears in Tenant B responses, sockets, reports, CSV data, audio queue events, or reset results.
+- Server-side authorization remains effective when frontend filters and URLs are manipulated.
+
+### Gate 4 — Submitted management mutations
+
+**Scenarios**
+
+Using only `PH6_` records:
+
+1. Create client with valid and invalid payloads.
+2. Edit client fields and verify immutable client-code behavior.
+3. Activate/deactivate a client and verify login/session/socket consequences.
+4. Create user with valid password policy, duplicate email, invalid client, and inactive client cases.
+5. Edit user, reset permission, account status, password reset, and Force Logout.
+6. Verify validation errors map to the correct fields and preserve existing error messages.
+7. Verify duplicate submissions are prevented while pending and query caches refresh correctly.
+8. Confirm all mutation responses and follow-up reads remain tenant-safe.
+
+**Acceptance criteria**
+
+- Only intended synthetic rows change.
+- Existing records and `ncb_esp` remain byte-for-byte/row-for-row unchanged.
+- Passwords are never stored or logged in plaintext.
+- Server-side status, authorization, session revocation, and tenant rules hold even when requests bypass the UI.
+
+### Gate 5 — Real-time monitoring and recovery
+
+**Scenarios**
+
+1. Start the backend against the existing database and observe startup history restoration using read-only `ncb_esp` data.
+2. Verify polling order, event pairing, active-state transitions, cancellation, acknowledgement, reset, reconnect snapshot, and duplicate suppression using pre-existing records where safe.
+3. Use the isolated in-memory socket/event harness for new alert, cancellation, Code Blue, tenant-selection, and cross-tenant delivery cases. Never insert or replay `ncb_esp`.
+4. Verify one authorized tenant-scoped socket and shared monitoring lifecycle across Live Monitor, Dashboard, Date Range Form, and Generated Reports.
+5. Disconnect/reconnect browser network and Socket.IO transport; verify reconciliation, stale-state cleanup, and no duplicate alerts/audio.
+6. Verify selected-client Super Admin monitoring remains selected-client scoped.
+
+**Acceptance criteria**
+
+- No cross-tenant socket event is delivered.
+- Event ordering and pairing remain unchanged.
+- Reconnection restores only authorized state and does not duplicate active alerts, sockets, audio controllers, or announcements.
+- Session-ended state takes precedence over Audio Locked and Code Blue.
+
+### Gate 6 — Real audio and browser media behavior
+
+**Scenarios**
+
+1. Confirm login produces no audio attempt.
+2. Verify automatic unlock uses the actual playback result.
+3. Verify failed playback shows the original Audio Locked screen and manual ENABLE AUDIO fallback on Live Monitor.
+4. Verify Calling, Emergency, Code Blue, acknowledgement, cancellation, reset, and queue behavior with synthetic socket events.
+5. Verify Code Blue fullscreen only on the Client User Live Monitor; report surfaces remain visible while authorized Code Blue audio continues.
+6. Verify audio stops on cancellation/reset, disconnect, logout, session expiry, Force Logout, user deactivation, and client deactivation.
+7. Verify no inactive or unknown event reaches TTS, audio, sockets, or reset operations.
+8. Use Chrome DevTools Media and Network panels to confirm actual playback results and absence of duplicate media elements/controllers.
+
+**Acceptance criteria**
+
+- Audio policy exactly matches the approved behavior.
+- No sound is produced during login.
+- Unauthorized, unknown, inactive, or cross-tenant events produce no audio.
+- Real playback success/failure, fallback UI, and cleanup are observable and deterministic.
+
+### Gate 7 — Reports, CSV, and historical data
+
+**Scenarios**
+
+1. Run weekly reports and date-range reports against real read-only MariaDB data for each authorized synthetic tenant.
+2. Verify date boundaries, descending ordering, event pairing, counts, durations, statuses, and empty ranges.
+3. Verify Super Admin selected-client reports and rejected forged client selections.
+4. Capture the actual CSV Blob and verify headers, row order, formatting, filename, MIME type, and tenant-only values.
+5. Confirm report generation does not mutate event rows or active state.
+
+**Acceptance criteria**
+
+- Real database results match the approved response contract and existing characterization expectations.
+- CSV output contains only authorized tenant data and exact expected formatting.
+- No `ncb_esp` or historical record is changed.
+
+### Gate 8 — Performance and concurrent users
+
+**Scenarios**
+
+1. Measure cold startup, database readiness, API latency, report generation, browser navigation, first render, and Socket.IO connection time.
+2. Run concurrent isolated browser contexts for two Client Users, one Super Admin, and repeated refresh/reconnect cycles.
+3. Exercise concurrent report requests, management reads, selected-client changes, and socket reconnects.
+4. Observe MariaDB connections, Node memory/CPU, event-loop delay, browser long tasks, WebSocket count, audio element count, and duplicate requests with Chrome DevTools.
+5. Run a bounded load script using existing Node capabilities only; no load-testing package may be installed.
+
+**Example command shape after approval**
+
+```powershell
+Set-Location .\backend
+node .\scripts\phase6-concurrency-check.mjs --users 4 --duration 60 --base-url http://127.0.0.1:5000
+```
+
+The script does not currently exist and must not be created until Phase 6 approval. Its implementation must use synthetic identities, bounded concurrency, no live alerts, and no `ncb_esp` writes.
+
+**Acceptance criteria**
+
+- No tenant leak, duplicate socket, unhandled rejection, stale response overwrite, or audio duplication occurs under bounded concurrency.
+- No uncontrolled resource growth appears during the test window.
+- Any threshold must be reported with measured values and environment details; no performance requirement is invented during execution.
+
+### Gate 9 — Failure recovery
+
+**Scenarios**
+
+1. Controlled backend restart during active authenticated browsing.
+2. Temporary local MariaDB unavailability and recovery, without altering data.
+3. Browser refresh during report loading, socket reconnect, audio unlock, modal submission, and selected-client navigation.
+4. Aborted and timed-out requests; stale responses arriving after route/client changes.
+5. Invalid/malformed API responses and blocked external images.
+6. Client/user/session deactivation while a browser is connected.
+
+**Acceptance criteria**
+
+- The application fails closed for authorization and tenant selection.
+- Loading, error, reconnect, Audio Locked, session-ended, and empty states remain usable and truthful.
+- Recovery does not duplicate requests, sockets, alerts, audio, or report rows.
+- Existing records and `ncb_esp` remain unchanged.
+
+### Gate 10 — Final security verification
+
+**Scenarios**
+
+1. Inspect every protected HTTP route and Socket.IO namespace with no cookie, invalid cookie, expired cookie, wrong role, inactive user, inactive client, and forged tenant identifiers.
+2. Test SQL-injection strings, malformed JSON, oversized values, duplicate parameters, path traversal-like values, and invalid date ranges through the API boundary.
+3. Verify CSRF protection for every state-changing endpoint.
+4. Verify secure cookie flags, response headers, CORS/origin behavior, error redaction, rate limiting, and log redaction.
+5. Confirm no secrets, raw cookies/tokens, passwords, sensitive records, or test identifiers appear in source, generated screenshots, committed files, or logs.
+6. Re-run schema/record fingerprints and inspect the final diff for unauthorized files, dependencies, configuration, schema, or legacy-pipeline changes.
+
+**Acceptance criteria**
+
+- Unauthorized access is rejected server-side at every boundary.
+- Tenant isolation holds under direct API/socket manipulation.
+- No sensitive material is exposed.
+- No approved security invariant is weakened to make a test pass.
+
+### Gate 11 — Cleanup and final evidence
+
+1. Stop browser contexts, backend, frontend, and temporary harnesses.
+2. Query the recorded `PH6_` identifiers and delete only test-created `clients`, `users`, and `user_sessions` records in dependency-safe order.
+3. Verify zero `PH6_` records remain.
+4. Re-run protected baseline counts, IDs, checksums/fingerprints, schema metadata, and `ncb_esp` read-only checks.
+5. If any protected baseline differs, stop and do not claim cleanup success; preserve evidence and request user direction.
+6. Store screenshots only in the project-root `ui-screenshots/` folder with no credentials or sensitive data.
+7. Update this plan with gate results, exact commands, evidence filenames, known failures, cleanup results, and NOT TESTED scenarios.
+
+### Phase 6 approval gate
+
+This is a complete proposal only. No Phase 6 service startup, database connection, backup, mutation, alert, audio playback, load test, or security test has been executed. Phase 6 execution requires explicit user approval of this gate-wise plan. Any scope expansion or failed safety precondition requires a new approval before continuing. Commit, push, and deployment remain prohibited.
+
+## Updated P2 proposal (historical)
+
+The following proposal was superseded by the verified P2 implementation above.
+
+### Scope
+
+Extract reporting service/repository and type boundaries only:
+
+- Centralize report client authorization and tenant scope.
+- Consolidate report and weekly-report metrics processing behind typed service interfaces.
+- Replace selected unsafe assertions with runtime guards and typed payloads.
+- Preserve REST routes, SQL tenant predicates, report tables, CSV output, counts, date ranges, error contracts, and existing report UI.
+
+### Intended files
+
+Potentially create:
+
+```text
+backend/reporting/reportService.ts
+backend/reporting/reportTypes.ts
+backend/reporting/reportRepository.ts
+backend/reporting/reportValidation.ts
+```
+
+Potentially modify:
+
+```text
+backend/controllers/reportController.ts
+backend/controllers/weeklyReportController.ts
+backend/reporting/reportAccess.ts
+backend/utils/reportGenerate.ts
+backend/routes/reportRoute.ts
+backend/routes/weeklyReportRoute.ts
+```
+
+P2 must not change frontend monitoring architecture, audio policy, Socket.IO contracts, tenant authorization rules, schema, records, dependencies, or UI layout. It must run the 24 backend regression tests, backend typecheck/build, frontend typecheck/lint/build, isolated report tests, and report/CSV browser verification before completion.
+
+### Phase 4 carry-forward from Phase 3
+
+- Protected alert/audio/reset mutation cases remain pending and are not marked passed.
+- Database-failure, expiry, revocation, and client-deactivation reliability cases are carried forward to Phase 6 final verification.

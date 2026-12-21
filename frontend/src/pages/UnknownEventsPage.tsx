@@ -11,48 +11,10 @@ import {
 import type { Dayjs } from "dayjs";
 import { useSession } from "../context/SessionContext";
 import { frontendEnvironment } from "../config/environment";
-
-type Classification = "missing" | "invalid" | "inactive";
-type UnknownEvent = {
-	sno: number;
-	clientCode: string | null;
-	room: string;
-	floor: string;
-	callType: string;
-	deviceType: string;
-	cardNumber: string;
-	location: string;
-	tower: string;
-	placeType: string;
-	attended: string;
-	date: string;
-	time: string;
-	timeOfDb: string;
-	employeeNumber: string;
-	employeeName: string;
-	designation: string;
-	classification: Classification;
-	matchedClientName: string | null;
-	matchedClientStatus: "inactive" | null;
-};
-type Payload = {
-	events: UnknownEvent[];
-	total: number;
-	summary: { total: number; missing: number; invalid: number; inactive: number };
-};
+import { apiRequest, ApiError } from "../api/client";
+import AdminSummaryCards from "../components/AdminSummaryCards";
+import type { UnknownEvent, UnknownEventClassification, UnknownEventListResponse } from "../types/admin";
 type DetailsPayload = { event: UnknownEvent };
-
-class RequestError extends Error {
-	constructor(message: string, readonly status: number) { super(message); }
-}
-
-async function request<T>(url: string): Promise<T> {
-	const response = await fetch(url, { credentials: "include" });
-	const data = await response.json() as { message?: string };
-	if (response.status === 401) window.dispatchEvent(new Event("curovox:session-ended"));
-	if (!response.ok) throw new RequestError(data.message ?? "Unable to load unknown events.", response.status);
-	return data as T;
-}
 
 function dateOnly(value: string): string {
 	const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -82,7 +44,7 @@ function clientCodeLabel(value: string | null): string {
 	return value;
 }
 
-function classificationLabel(value: Classification): string {
+function classificationLabel(value: UnknownEventClassification): string {
 	return value === "missing" ? "Missing Client Code" : value === "invalid" ? "Invalid Client Code" : "Inactive Client";
 }
 
@@ -188,20 +150,20 @@ export default function UnknownEventsPage() {
 	}, [classification, dates, eventType, page, search]);
 	const query = useQuery({
 		queryKey: ["unknown-events", queryUrl],
-		queryFn: () => request<Payload>(queryUrl),
+		queryFn: () => apiRequest<UnknownEventListResponse>(queryUrl),
 		refetchInterval: frontendEnvironment.refreshIntervalMs,
 		refetchOnWindowFocus: true,
 		retry: false,
 	});
 	const detailsQuery = useQuery({
 		queryKey: ["unknown-event", selectedSno],
-		queryFn: () => request<DetailsPayload>(`/api/admin/unknown-events/${selectedSno}`),
+		queryFn: () => apiRequest<DetailsPayload>(`/api/admin/unknown-events/${selectedSno}`),
 		enabled: selectedSno !== null,
 		retry: false,
 	});
 	useEffect(() => {
-		if (query.error instanceof RequestError && query.error.status === 401) clearSession();
-		if (detailsQuery.error instanceof RequestError && detailsQuery.error.status === 401) {
+		if (query.error instanceof ApiError && query.error.status === 401) clearSession();
+		if (detailsQuery.error instanceof ApiError && detailsQuery.error.status === 401) {
 			clearSession();
 		}
 	}, [clearSession, detailsQuery.error, query.error]);
@@ -211,10 +173,10 @@ export default function UnknownEventsPage() {
 		setDates([null, null]); setPage(1);
 	};
 	const summaryCards = [
-		{ label: "Total Flagged Events", value: query.data?.summary.total, icon: <Database />, tone: "primary" },
-		{ label: "Missing Client Code", value: query.data?.summary.missing, icon: <FileQuestion />, tone: "warning" },
-		{ label: "Invalid Client Code", value: query.data?.summary.invalid, icon: <CircleX />, tone: "danger" },
-		{ label: "Inactive Client Events", value: query.data?.summary.inactive, icon: <Building2 />, tone: "purple" },
+		{ label: "Total Flagged Events", value: query.data?.summary?.total, icon: <Database />, tone: "primary" },
+		{ label: "Missing Client Code", value: query.data?.summary?.missing, icon: <FileQuestion />, tone: "warning" },
+		{ label: "Invalid Client Code", value: query.data?.summary?.invalid, icon: <CircleX />, tone: "danger" },
+		{ label: "Inactive Client Events", value: query.data?.summary?.inactive, icon: <Building2 />, tone: "purple" },
 	];
 
 	return <div className="admin-dashboard unknown-events-page">
@@ -223,15 +185,7 @@ export default function UnknownEventsPage() {
 			<p>Monitor events without a valid active client assignment.</p>
 		</div>
 		{query.isError && <Alert type="error" showIcon message={query.error.message} />}
-		<Row gutter={[16, 16]} className="admin-stat-grid unknown-summary-grid">
-			{summaryCards.map((card) => <Col xs={12} sm={12} xl={6} key={card.label}>
-				<Card className={`admin-stat-card admin-stat-${card.tone}`} loading={query.isLoading}>
-					<div className="admin-stat-content"><span className="admin-stat-icon">{card.icon}</span>
-						<div><div className="admin-stat-title">{card.label}</div><strong className="admin-stat-value">{card.value ?? 0}</strong></div>
-					</div>
-				</Card>
-			</Col>)}
-		</Row>
+		<AdminSummaryCards cards={summaryCards} loading={query.isLoading} xlSpan={6} className="admin-stat-grid unknown-summary-grid" />
 		<Card className="admin-table-card unknown-events-table-card">
 			<div className="unknown-events-filters">
 				<Input.Search aria-label="Search events" placeholder="Search events..." value={searchInput} allowClear onChange={(event) => setSearchInput(event.target.value)} />
@@ -239,7 +193,7 @@ export default function UnknownEventsPage() {
 					options={[{ value: "", label: "All Classifications" }, { value: "missing", label: "Missing Client Code" }, { value: "invalid", label: "Invalid Client Code" }, { value: "inactive", label: "Inactive Client" }]} />
 				<Select aria-label="Filter by event type" value={eventType} onChange={(value) => { setEventType(value); setPage(1); }}
 					options={[{ value: "", label: "All Event Types" }, "Calling", "Emergency", "Code Blue", "Acknowledged", "Cancel", "Reset"].map((item) => typeof item === "string" ? { value: item, label: item } : item)} />
-				<DatePicker.RangePicker aria-label="Filter by date range" format="DD-MM-YYYY" value={dates} onChange={(value) => { setDates(value as [Dayjs | null, Dayjs | null]); setPage(1); }} />
+				<DatePicker.RangePicker aria-label="Filter by date range" format="DD-MM-YYYY" value={dates} onChange={(value) => { setDates(value ?? [null, null]); setPage(1); }} />
 				<Button className="curovox-action curovox-action-primary" onClick={clearFilters}>Clear Filters</Button>
 			</div>
 			<Table<UnknownEvent>
@@ -257,7 +211,7 @@ export default function UnknownEventsPage() {
 					{ title: "Device Type", dataIndex: "deviceType" },
 					{ title: "Event Type", dataIndex: "callType", render: (value: string) => <span className={`unknown-event-type unknown-event-tone-${eventTone(value)}`}>{value}</span> },
 					{ title: "Date & Time", key: "date-time", render: (_: unknown, event: UnknownEvent) => <span className="unknown-date-time"><strong>{dateOnly(event.date)}</strong><small>{timeOnly(event.time)}</small></span> },
-					{ title: "Classification", dataIndex: "classification", render: (value: Classification) => <Tag className={`unknown-classification-tag unknown-classification-${value}`}><span className="unknown-classification-dot" />{classificationLabel(value)}</Tag> },
+					{ title: "Classification", dataIndex: "classification", render: (value: UnknownEventClassification) => <Tag className={`unknown-classification-tag unknown-classification-${value}`}><span className="unknown-classification-dot" />{classificationLabel(value)}</Tag> },
 					{ title: "Actions", key: "actions", fixed: "right", render: (_: unknown, event: UnknownEvent) => <Button className="curovox-action curovox-action-primary" size="small" icon={<Eye size={14} />} onClick={() => setSelectedSno(event.sno)} aria-label={`View event ${event.sno}`}>View</Button> },
 				]}
 			/>

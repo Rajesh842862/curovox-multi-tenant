@@ -1,16 +1,12 @@
 import { NcbEspData } from "../types";
 import { isEndCallType } from "./alertState";
+import { eventIdentity } from "./eventIdentity";
 
 type Event = NcbEspData;
 type Source = Pick<Event, "room" | "floor" | "tower" | "location" | "placeType" | "device_type">;
 type ApplyResult = "applied" | "duplicate" | "stale";
 
-// JSON tuple encoding avoids separator collisions. Device-type comparison
-// retains the original case-insensitive rule; the location fields distinguish
-// physically separate sources with otherwise identical room/device labels.
-const sourceKey = (event: Source): string => JSON.stringify([
-	event.room, event.floor, event.tower, event.location, event.placeType, event.device_type.toLowerCase(),
-]);
+const sourceKey = (event: Source): string => eventIdentity(event);
 
 const duplicateFields: (keyof Event)[] = [
 	"floor", "card_number", "location", "tower", "placeType", "attended",

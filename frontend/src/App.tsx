@@ -1,13 +1,6 @@
-import { Phone, RotateCcw, Stethoscope, TriangleAlert } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { Bounce, ToastContainer, toast } from "react-toastify";
 import "./index.css";
-
-import BlueCodeBed from "./assets/BlueCodeBed.png";
-import BlueCodeToilet from "./assets/BlueCodeToilet.png";
-import CallingBed from "./assets/CallingBed.png";
-import CallingToilet from "./assets/CallingToilet.png";
-import EmergencyBed from "./assets/EmergencyBed.png";
-import EmergencyToilet from "./assets/EmergencyToilet.png";
 
 import { useCallback, useEffect, useState } from "react";
 import CodeBlueAlert from "./components/CodeBlueAlert";
@@ -19,6 +12,9 @@ import useAlert from "./context/useAlert";
 import { useSession } from "./context/SessionContext";
 import { useQuery } from "@tanstack/react-query";
 import { Select } from "antd";
+import { apiRequest } from "./api/client";
+import AlertGrid from "./components/AlertGrid";
+import MonitorState from "./components/MonitorState";
 
 interface AppProps {
 	/**
@@ -36,9 +32,7 @@ function App({ embedded = false }: AppProps) {
 		queryKey: ["monitor-active-clients"],
 		enabled: identity?.role === "super_admin",
 		queryFn: async () => {
-			const response = await fetch("/api/admin/users/clients", { credentials: "include" });
-			if (!response.ok) throw new Error("Unable to load active clients.");
-			return response.json() as Promise<{ clients: { id: number; clientCode: string; clientName: string }[] }>;
+			return apiRequest<{ clients: { id: number; clientCode: string; clientName: string }[] }>("/api/admin/users/clients");
 		},
 		retry: false,
 	});
@@ -80,8 +74,6 @@ function App({ embedded = false }: AppProps) {
 			setResetInProgress(false);
 		}
 	}, [monitorClientId, resetAlerts, selectedClient, superAdminResetAvailable]);
-	const isRoom = (placeType?: string): boolean => placeType?.trim().toLowerCase() === "room";
-
 	useEffect(() => {
 		const handleResize = () => {
 			setIsMobile(window.innerWidth < 740);
@@ -91,18 +83,6 @@ function App({ embedded = false }: AppProps) {
 
 		return () => window.removeEventListener("resize", handleResize);
 	}, []);
-
-	const roomNumberFormat = (room: string): string => {
-		const cleanRoom = room.replace(/^[A-Za-z]+/, "");
-		const noLeadingZero = cleanRoom.replace(/^0+/, "") || "0";
-		return noLeadingZero;
-	};
-
-	const placeDisplayFormat = (room: string, placeType: string): string =>
-		isRoom(placeType)
-			? `ROOM ${roomNumberFormat(room)}`
-			: `${room.toUpperCase()}`;
-			// : `${placeType.toUpperCase()} ${room.toUpperCase()}`;
 
 	useEffect(() => {
 		if (serverError?.message?.message) {
@@ -123,8 +103,6 @@ function App({ embedded = false }: AppProps) {
 	const codeBlue = alerts.filter((a) => a.callType?.toLowerCase() === "code blue").sort((a, b) => (b.order ?? 0) - (a.order ?? 0))[0];
 	const showCodeBlue = Boolean(codeBlue && isUnlocked);
 
-	const isToilet = ["toilet", "rest room", "restroom", "wash room", "washroom", "bath room", "bathroom", "rest"];
-
 	// Client Users keep the original automatic, viewport-covering Code Blue.
 	// The Super Admin keeps the management shell and sees Code Blue inside the
 	// monitoring content area instead. Reset stays available in both variants.
@@ -138,13 +116,6 @@ function App({ embedded = false }: AppProps) {
 			/>
 		);
 	}
-
-	const total = alerts.length;
-
-	const cols = isMobile
-		? 1
-		: Math.ceil(Math.sqrt(total));
-	const rows = Math.ceil(total / cols);
 
 	return (
 		<div className={`app-root ${embedded ? "monitor-embedded" : "h-screen"}`}>
@@ -176,10 +147,7 @@ function App({ embedded = false }: AppProps) {
 			</div>}
 			<div className="monitor-stage">
 				{isSuperAdmin && !monitorClientId ? (
-					<div className="disconnected-screen">
-						<div className="disconnected-title">SELECT CLIENT</div>
-						<div className="disconnected-sub">Choose an active client to begin monitoring.</div>
-					</div>
+					<MonitorState state="select-client" enableAudio={enableAudio} />
 				) : showCodeBlue && codeBlue ? (
 					<CodeBlueAlert
 						alert={codeBlue}
@@ -188,118 +156,15 @@ function App({ embedded = false }: AppProps) {
 						onReset={resetAlerts}
 					/>
 				) : connectionStatus === "disconnected" ? (
-					<div className="disconnected-screen">
-						<div className="disconnected-icon">{"\u26A1"}</div>
-						<div className="disconnected-title">SERVER DISCONNECTED</div>
-						<div className="disconnected-sub">
-							CONNECTION LOST
-							<br />
-							ATTEMPTING TO RECONNECT...
-						</div>
-					</div>
+					<MonitorState state="disconnected" enableAudio={enableAudio} />
 				) : !isUnlocked && (isCheckingAudio || connectionStatus === "connecting") ? (
-					<div className="idle-container fade-animation" aria-busy="true" />
+					<MonitorState state="audio-checking" enableAudio={enableAudio} />
 				) : !isUnlocked ? (
-					<div className="idle-container fade-animation">
-						<div className="idle-text">
-							AUDIO LOCKED
-							<br />
-							CLICK TO ENABLE ALERT
-						</div>
-						<button className="enable-btn" onClick={enableAudio}>
-							ENABLE AUDIO
-						</button>
-					</div>
+					<MonitorState state="audio-locked" enableAudio={enableAudio} />
 				) : alerts.length === 0 ? (
 					<Slider fill={embedded} />
 				) : (
-					<div
-						className="alerts-grid"
-						style={{
-							display: "grid",
-							gridTemplateColumns: `repeat(${cols}, 1fr)`,
-							gridTemplateRows: isMobile ? "auto" : `repeat(${rows}, 1fr)`,
-							overflowY: isMobile ? "auto" : "hidden",
-						}}
-					>
-						{alerts?.map((alert) => {
-							const sno = alert.sno;
-
-							return (
-								<div
-									key={sno}
-									className={`alert-card  h-full ${isMobile && "min-h-125"} w-full ${alert.callType?.toLowerCase().replace(" ", "-")}`}
-								>
-									<div className="alert-type flex justify-center  gap-2 items-center">
-										<span>
-											{alert?.callType.toLowerCase() === "calling" && (
-												<Phone className="w-[clamp(10px,2cqw,22px)] h-[clamp(10px,2cqw,22px)]" />
-											)}
-											{alert?.callType.toLowerCase() === "emergency" && (
-												<TriangleAlert className="w-[clamp(10px,2cqw,22px)] h-[clamp(10px,2cqw,22px)]" />
-											)}
-										</span>
-										{alert?.callType}
-									</div>
-
-									<div className="alert-location">{alert?.location}</div>
-									<div className="alert-room">{placeDisplayFormat(alert.room, alert.placeType)}</div>
-
-									<div className="alert-location">
-										<span className="block mb-3 ">
-											{new Date(`${alert.date}T${alert.time}`)
-												.toLocaleString("en-GB", {
-													month: "2-digit",
-													day: "2-digit",
-													year: "numeric",
-													hour: "2-digit",
-													minute: "2-digit",
-													second: "2-digit",
-													hour12: true,
-												})
-												.replace(/\//g, "-")
-												.replace(",", "")}
-										</span>
-						{!isRoom(alert.placeType) ? (
-							<Stethoscope className="w-[clamp(20px,10cqw,100px)] h-auto" />
-						) : (
-							<>
-								{alert?.device_type?.toLowerCase().includes("bed") &&
-							(theme === "light" ? (
-								<img
-									className="w-[clamp(20px,10cqw,100px)] h-auto object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-									src={`${alert?.callType.toLowerCase() === "calling" ? BlueCodeBed : BlueCodeBed}`}
-									alt="Bed"
-								/>
-							) : (
-								<img
-									className="w-[clamp(20px,10cqw,100px)] h-auto object-contain"
-									src={`${alert?.callType.toLowerCase() === "calling" ? CallingBed : EmergencyBed}`}
-									alt="Bed"
-								/>
-							))}
-								{isToilet.some((k) => alert?.device_type?.toLowerCase().includes(k)) &&
-							(theme === "light" ? (
-								<img
-									className="w-[clamp(20px,10cqw,100px)] h-auto object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-									src={`${alert?.callType.toLowerCase() === "calling" ? BlueCodeToilet : BlueCodeToilet}`}
-									alt="Toilet"
-								/>
-							) : (
-								<img
-									className="w-[clamp(20px,10cqw,100px)] h-auto object-contain"
-									src={`${alert?.callType.toLowerCase() === "calling" ? CallingToilet : EmergencyToilet}`}
-									alt="Toilet"
-								/>
-							))}
-							</>
-						)}
-										{alert?.device_type}
-									</div>
-								</div>
-							);
-						})}
-					</div>
+					<AlertGrid alerts={alerts} theme={theme} isMobile={isMobile} />
 				)}
 			</div>
 			{isSuperAdmin && selectedClient && (

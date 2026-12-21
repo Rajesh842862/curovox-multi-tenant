@@ -8,17 +8,11 @@ import TodayCounts from "../components/TodayCounts";
 import WeeklyChart from "../components/WeeklyChart";
 import type { WeeklyReportResponse } from "../types";
 import { frontendEnvironment } from "../config/environment";
+import { apiRequest, ApiError } from "../api/client";
 
 type Client = { id: number; clientCode: string; clientName: string; status: "active" | "inactive" };
 type ClientPayload = { clients: Client[] };
 type ReportPayload = WeeklyReportResponse & { client: { id: number; clientCode: string; clientName: string } };
-
-async function request<T>(url: string): Promise<T> {
-	const response = await fetch(url, { credentials: "include" });
-	const payload = await response.json() as { message?: string };
-	if (!response.ok) throw new Error(payload.message ?? "Unable to load reporting data.");
-	return payload as T;
-}
 
 export default function ReportsOverviewPage() {
 	const { identity, clearSession } = useSession();
@@ -27,7 +21,7 @@ export default function ReportsOverviewPage() {
 	const selectedClientId = identity?.role === "super_admin" ? params.get("clientId") ?? "" : "";
 	const clients = useQuery({
 		queryKey: ["reporting-clients"],
-		queryFn: () => request<ClientPayload>("/api/admin/clients?status=active&page=1&pageSize=100"),
+		queryFn: () => apiRequest<ClientPayload>("/api/admin/clients?status=active&page=1&pageSize=100"),
 		enabled: identity?.role === "super_admin",
 		staleTime: 30_000,
 		refetchInterval: frontendEnvironment.refreshIntervalMs,
@@ -39,14 +33,14 @@ export default function ReportsOverviewPage() {
 		: "/api/weekly/report";
 	const report = useQuery({
 		queryKey: ["weekly-report", identity?.role, selectedClientId],
-		queryFn: () => request<ReportPayload>(reportUrl),
+		queryFn: () => apiRequest<ReportPayload>(reportUrl),
 		enabled: Boolean(reportUrl),
 		refetchInterval: frontendEnvironment.refreshIntervalMs,
 		refetchOnWindowFocus: true,
 		retry: false,
 	});
 	useEffect(() => {
-		if ((report.error || clients.error)?.message.includes("Authentication")) clearSession();
+		if ([report.error, clients.error].some((error) => error instanceof ApiError && error.status === 401)) clearSession();
 	}, [clearSession, clients.error, report.error]);
 	const reportPath = identity?.role === "super_admin"
 		? `/admin/reports/form?clientId=${encodeURIComponent(selectedClientId)}`
