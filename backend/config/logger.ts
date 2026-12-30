@@ -17,6 +17,6 @@ export const logger = pino({
 		err: sanitizeErrorForLog,
 	},
 	...(environment.LOG_PRETTY
-		? { transport: { target: "pino-pretty", options: { colorize: true } } }
+		? { transport: { target: "pino-pretty", options: { colorize: true,translateTime: "SYS:yyyy-mm-dd hh:MM:ss TT",timezone: "Asia/Kolkata", } } }
 		: {}),
 });
