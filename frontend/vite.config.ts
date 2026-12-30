@@ -1,28 +1,29 @@
-import tailwindcss from "@tailwindcss/vite";
+﻿import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), "");
-  const base = env.VITE_APP_BASE_PATH || (mode === "production" ? "/curovox/" : "/");
-  const devPort = Number(env.VITE_DEV_PORT || 5173);
-  const backendTarget = env.VITE_DEV_BACKEND_URL || "http://localhost:5000";
+export default defineConfig(({ mode }) => ({
+  base: mode === "production" ? "/curovoxplus/" : "/",
 
-  if (!Number.isInteger(devPort) || devPort < 1 || devPort > 65535) {
-    throw new Error("VITE_DEV_PORT must be an integer between 1 and 65535.");
-  }
+  plugins: [react(), tailwindcss()],
 
-  return {
-    base,
-    plugins: [react(), tailwindcss()],
-    server: {
-      port: devPort,
-      host: "0.0.0.0",
-      proxy: {
-        "/api": { target: backendTarget, changeOrigin: true },
-        "/audio": { target: backendTarget, changeOrigin: true },
-        "/socket.io": { target: backendTarget, ws: true, changeOrigin: true },
+  server: {
+    port: 5173,
+    host: "0.0.0.0",
+    proxy: {
+      "/api": {
+        target: "http://localhost:5002",
+        changeOrigin: true,
+      },
+      "/audio": {
+        target: "http://localhost:5002",
+        changeOrigin: true,
+      },
+      "/socket.io": {
+        target: "http://localhost:5002",
+        ws: true,
+        changeOrigin: true,
       },
     },
-  };
-});
+  },
+}));
