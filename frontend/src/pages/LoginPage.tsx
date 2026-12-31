@@ -138,15 +138,6 @@ export default function LoginPage({ mode }: LoginPageProps) {
           autoComplete="on"
           className="auth-form"
         >
-          {mode === "client" && (
-            <Form.Item
-              label="Client code"
-              name="clientCode"
-              rules={[{ required: true, message: "Enter your client code." }]}
-            >
-              <Input prefix={<SafetyCertificateOutlined />} placeholder="e.g. CUROVOX-01" autoComplete="organization" />
-            </Form.Item>
-          )}
           <Form.Item
             label="Email address"
             name="email"
@@ -169,6 +160,15 @@ export default function LoginPage({ mode }: LoginPageProps) {
               )}
             />
           </Form.Item>
+          {mode === "client" && (
+            <Form.Item
+              label="Client code"
+              name="clientCode"
+              rules={[{ required: true, message: "Enter your client code." }]}
+            >
+              <Input prefix={<SafetyCertificateOutlined />} placeholder="e.g. CUROVOX-01" autoComplete="organization" />
+            </Form.Item>
+          )}
           <Button
             className={mode === "client" ? "client-login-submit" : undefined}
             htmlType="submit"
@@ -210,8 +210,8 @@ export default function LoginPage({ mode }: LoginPageProps) {
       <main className={`auth-main${mode === "client" ? " auth-main--client" : ""}`}>
         {mode === "client" ? (
           <div className="client-login-workspace">
-            <ClientLoginSlider />
             {loginSection}
+            <ClientLoginSlider />
           </div>
         ) : (
           loginSection

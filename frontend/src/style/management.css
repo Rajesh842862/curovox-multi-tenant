@@ -703,6 +703,18 @@
   box-shadow: rgba(60, 64, 67, .3) 0 1px 2px, rgba(60, 64, 67, .15) 0 1px 3px 1px;
 }
 
+/* Keep the established split-pane positions after the login markup is placed
+   first in DOM order for a logical keyboard sequence. */
+.auth-shell--client .client-login-workspace > .auth-card--client {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.auth-shell--client .client-login-workspace > .client-login-slider {
+  grid-column: 1;
+  grid-row: 1;
+}
+
 .client-login-slider {
   position: relative;
   width: 100%;
@@ -1219,6 +1231,52 @@
     overflow: hidden;
     border-radius: 4px;
   }
+  .auth-shell--client .topbar-management {
+    height: 64px;
+    min-height: 64px;
+    padding: 6px 10px;
+    gap: 8px;
+  }
+  .auth-shell--client .topbar-management .topbar-left {
+    align-items: center;
+  }
+  .auth-shell--client .topbar-management .curovoxplusLogo {
+    width: clamp(150px, 40vw, 160px);
+  }
+  .auth-shell--client .topbar-management .topbar-right {
+    gap: 6px;
+  }
+  .auth-shell--client .topbar-management .fullscreen-btn {
+    display: none;
+  }
+  .auth-shell--client .topbar-management .theme-group {
+    --width: 112px;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .auth-shell--client .topbar-management .theme-group .toggle {
+    width: var(--width);
+    min-height: 44px;
+    aspect-ratio: auto;
+  }
+  .auth-shell--client .client-login-workspace {
+    grid-template-rows: auto clamp(198px, 39.5dvh, 250px);
+    align-content: start;
+  }
+  .auth-shell--client .client-login-workspace > .auth-card--client {
+    grid-column: 1;
+    grid-row: 1;
+    padding: 18px 16px 20px;
+  }
+  .auth-shell--client .client-login-workspace > .client-login-slider {
+    grid-column: 1;
+    grid-row: 2;
+    height: 100%;
+    min-height: 0;
+    aspect-ratio: auto;
+  }
   .client-login-slider {
     height: auto;
     min-height: 0;
@@ -1230,6 +1288,33 @@
   .client-login-workspace .auth-card--client {
     padding: 28px clamp(20px, 7vw, 44px) 24px;
   }
+  .auth-shell--client .client-login-workspace .auth-card--client {
+    padding: 18px 16px 20px;
+  }
+  .auth-shell--client .client-login-card {
+    width: 100%;
+    max-width: 460px;
+    padding: 18px 16px;
+  }
+  .auth-shell--client .client-login-intro {
+    margin-bottom: 14px;
+  }
+  .auth-shell--client .client-login-kicker {
+    margin-block: 6px 8px;
+  }
+  .auth-shell--client .client-login-intro h2 {
+    font-size: 1.75rem;
+    line-height: 1.08;
+  }
+  .auth-shell--client .client-login-supporting-text {
+    margin-top: 8px;
+    font-size: 14px;
+  }
+  .auth-shell--client .client-login-supporting-text,
+  .auth-shell--client .client-login-authorized,
+  .auth-shell--client .client-login-copyright {
+    color: color-mix(in srgb, var(--text) 70%, transparent);
+  }
   .client-login-intro {
     margin-bottom: 20px;
   }
@@ -1237,11 +1322,38 @@
   .client-login-workspace .ant-form-item {
     margin-bottom: 18px;
   }
+  .auth-shell--client .client-login-workspace .ant-form-item {
+    margin-bottom: 14px;
+  }
+  .auth-shell--client .client-login-card .ant-form-item-label > label {
+    font-size: 14px;
+  }
+  .auth-shell--client .client-login-card .ant-input-affix-wrapper,
+  .auth-shell--client .client-login-card .ant-input {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  .auth-shell--client .client-login-card .ant-input-affix-wrapper .ant-input {
+    min-height: 0;
+  }
+  .auth-shell--client .client-login-card .client-login-submit {
+    min-height: 50px;
+  }
+  .auth-shell--client .client-login-meta {
+    margin-top: 12px;
+    padding-top: 10px;
+  }
   .client-login-authorized {
     margin-top: 18px;
   }
+  .auth-shell--client .client-login-authorized {
+    margin-top: 12px;
+  }
   .client-login-copyright {
     margin-top: 12px;
+  }
+  .auth-shell--client .client-login-copyright {
+    margin-top: 10px;
   }
   .client-login-intro,
   .client-login-workspace .auth-form,
@@ -1269,6 +1381,14 @@
     min-height: 0;
     overflow: hidden;
     border-radius: 4px;
+  }
+  .auth-shell--client .client-login-workspace > .auth-card--client {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .auth-shell--client .client-login-workspace > .client-login-slider {
+    grid-column: 1;
+    grid-row: 1;
   }
   .client-login-slider {
     height: auto;
