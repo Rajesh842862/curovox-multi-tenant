@@ -66,3 +66,6 @@ ui-screenshots/
 
 # Agent skills
 .agents/
+
+# Private Codex MCP configuration
+/.codex/config.toml
