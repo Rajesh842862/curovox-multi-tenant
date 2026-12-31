@@ -479,7 +479,7 @@ No application source, environment, database, alert, audio, report, theme, or De
 - Exactly 4 base tables: `clients`, `ncb_esp`, `users`, `user_sessions`.
 - Exactly 44 columns: `clients` 9, `ncb_esp` 17, `users` 10, `user_sessions` 8.
 - Verified approved primary keys, `clients.client_code` uniqueness, scoped user email uniqueness, ENUM values/defaults, timestamps, automatic `updated_at` behavior, and required indexes.
-- Verified foreign keys: `users.client_id -> clients.id` and `user_sessions.user_id -> users.id`, both `ON DELETE RESTRICT` and `ON UPDATE CASCADE`.
+- Historical verification recorded both foreign keys with `ON DELETE RESTRICT` and `ON UPDATE CASCADE`. That update rule is outdated and superseded by the current verification below.
 - Verified `chk_users_client_scope`: Super Admin requires NULL `client_id`; client user requires non-NULL `client_id`.
 - Verified no unexpected tables or columns.
 
@@ -1584,7 +1584,7 @@ EH-010 (database timeout policy), EH-014 (callback-pool monitoring), and EH-020 
 ### Schema comparison
 
 - `backend/database/schema.sql` contains the verified `clients`, `users`, and `user_sessions` definitions but does not create the existing `ncb_esp` table.
-- Its foreign-key definitions explicitly include `ON DELETE RESTRICT`; the live `SHOW CREATE TABLE` output omits that clause and uses the engine's default restrictive behavior. `docs/DATABASE_SETUP.sql` follows the live definition while preserving the same observed behavior.
+- Current verification confirms `fk_users_client` and `fk_user_sessions_user` use `ON UPDATE RESTRICT` and `ON DELETE RESTRICT` in both the local MariaDB and live MySQL databases. `backend/database/schema.sql` is the reference; `docs/DATABASE_SETUP.sql` now matches those rules explicitly.
 - The live database confirmed `utf8mb4_general_ci`, InnoDB, the expected four tables, and 44 columns.
 
 ## Improvement Phase 04 — Audio System Optimization and Reliability

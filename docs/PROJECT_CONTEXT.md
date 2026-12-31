@@ -324,6 +324,10 @@ read-only verification queries. `backend/database/schema.sql` creates only the
 three multi-tenant tables and assumes `ncb_esp` already exists. Neither script
 adds audit tables or sample data automatically.
 
+The `fk_users_client` and `fk_user_sessions_user` foreign keys are verified as
+`ON UPDATE RESTRICT` and `ON DELETE RESTRICT` in both the local MariaDB and live
+MySQL databases. Existing `ncb_esp` historical records remain preserved.
+
 ## Verification and limitations
 
 Approved frontend checks are `npm run lint`, `npx tsc --noEmit`, and `npm run

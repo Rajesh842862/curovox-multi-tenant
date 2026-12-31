@@ -27,6 +27,9 @@
 --
 -- Compatibility:
 --   Verified against the project's local MariaDB 10.4 environment.
+--   The foreign-key rules for fk_users_client and fk_user_sessions_user are
+--   verified as ON UPDATE RESTRICT and ON DELETE RESTRICT in both the local
+--   MariaDB database and the live MySQL database.
 --   Character set/collation and table definitions below match the inspected
 --   live database. Current AUTO_INCREMENT counter values are intentionally not
 --   copied because they are data-state, not table-definition requirements.
@@ -80,7 +83,8 @@ CREATE TABLE IF NOT EXISTS `users` (
   KEY `idx_users_status` (`status`),
   CONSTRAINT `fk_users_client`
     FOREIGN KEY (`client_id`) REFERENCES `clients` (`id`)
-    ON UPDATE CASCADE,
+    ON UPDATE RESTRICT
+    ON DELETE RESTRICT,
   CONSTRAINT `chk_users_client_scope`
     CHECK (
       (`role` = 'super_admin' AND `client_id` IS NULL)
@@ -108,7 +112,8 @@ CREATE TABLE IF NOT EXISTS `user_sessions` (
   KEY `idx_user_sessions_expiry` (`session_status`, `expires_at`),
   CONSTRAINT `fk_user_sessions_user`
     FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
-    ON UPDATE CASCADE
+    ON UPDATE RESTRICT
+    ON DELETE RESTRICT
 ) ENGINE = InnoDB
   DEFAULT CHARACTER SET = utf8mb4
   COLLATE = utf8mb4_general_ci;
