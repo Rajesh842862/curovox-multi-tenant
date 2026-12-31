@@ -37,7 +37,7 @@ function App({ embedded = false }: AppProps) {
 		retry: false,
 	});
 	const [isMobile, setIsMobile] = useState(window.innerWidth < 740);
-	const [showSuperAdminResetModal, setShowSuperAdminResetModal] = useState(false);
+	const [resetModalClientId, setResetModalClientId] = useState<number | null>(null);
 	const [resetInProgress, setResetInProgress] = useState(false);
 	const isSuperAdmin = identity?.role === "super_admin";
 	const resetAllowed = isSuperAdmin
@@ -49,22 +49,20 @@ function App({ embedded = false }: AppProps) {
 		Boolean(selectedClient && monitorClientId && alerts.length > 0 &&
 			connectionStatus === "connected" && !resetInProgress);
 
-	useEffect(() => {
-		setShowSuperAdminResetModal(false);
-	}, [monitorClientId]);
+	const showSuperAdminResetModal = resetModalClientId !== null && resetModalClientId === monitorClientId;
 
 	const closeSuperAdminResetModal = useCallback((): void => {
-		if (!resetInProgress) setShowSuperAdminResetModal(false);
+		if (!resetInProgress) setResetModalClientId(null);
 	}, [resetInProgress]);
 
 	const confirmSuperAdminReset = useCallback(async (): Promise<void> => {
 		if (!superAdminResetAvailable || !selectedClient || monitorClientId === null) {
-			setShowSuperAdminResetModal(false);
+			setResetModalClientId(null);
 			return;
 		}
 
 		setResetInProgress(true);
-		setShowSuperAdminResetModal(false);
+		setResetModalClientId(null);
 		try {
 			// AlertProvider sends the currently selected client ID server-side.
 			// The selection guard above prevents a stale confirmation from
@@ -126,7 +124,10 @@ function App({ embedded = false }: AppProps) {
 					<Select id="monitor-client-select" aria-label="Monitor client" showSearch allowClear
 						optionFilterProp="label" placeholder="Select an active client"
 						loading={clients.isLoading} value={monitorClientId ?? undefined}
-						onChange={(value: number | undefined) => selectMonitorClient(value ?? null)}
+						onChange={(value: number | undefined) => {
+							setResetModalClientId(null);
+							selectMonitorClient(value ?? null);
+						}}
 						options={clients.data?.clients.map((client) => ({ value: client.id, label: `${client.clientCode} — ${client.clientName}` })) ?? []} />
 				</div>
 				<div className="monitor-client-actions" aria-live="polite">
@@ -137,7 +138,7 @@ function App({ embedded = false }: AppProps) {
 						type="button"
 						className="reset-alerts-btn"
 						disabled={!superAdminResetAvailable}
-						onClick={() => setShowSuperAdminResetModal(true)}
+						onClick={() => setResetModalClientId(monitorClientId)}
 					>
 						<RotateCcw size={14} />
 						Reset Alerts

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	Alert,
 	AuthenticatedIdentity,
@@ -20,6 +20,10 @@ export interface AudioControllerOptions {
 }
 
 export function useAudioController(options: AudioControllerOptions) {
+	const { identity, authLoading, monitorClientId, connectionStatus, alertsRef, setServerError } = options;
+	const hasIdentity = identity !== null;
+	const identityRole = identity?.role;
+	const identityClientId = identity?.clientId;
 	const [isUnlocked, setIsUnlocked] = useState(false);
 	const [isCheckingAudio, setIsCheckingAudio] = useState(false);
 	const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -35,28 +39,52 @@ export function useAudioController(options: AudioControllerOptions) {
 	const playbackGenerationRef = useRef(0);
 	const reportedPlaybackFailureRef = useRef<string | null>(null);
 	const autoUnlockAttemptedRef = useRef<string | null>(null);
+	const invalidateAudioResources = useCallback((): void => {
+		audioGenerationRef.current++;
+		playbackGenerationRef.current++;
+		unlockPendingRef.current = false;
+		isUnlockedRef.current = false;
+		autoUnlockAttemptedRef.current = null;
+		for (const timer of audioReadinessTimersRef.current.values()) clearTimeout(timer);
+		audioReadinessTimersRef.current.clear();
+		for (const audio of [readyAudioRef.current, audioRef.current, sirenRef.current]) {
+			if (!audio) continue;
+			audio.onended = null;
+			audio.onerror = null;
+			audio.pause();
+			audio.currentTime = 0;
+		}
+		readyAudioRef.current = null;
+		currentAudioKeyRef.current = null;
+		audioFailedKeyRef.current = null;
+	}, []);
+	const invalidate = useCallback((): void => {
+		invalidateAudioResources();
+		setIsCheckingAudio(false);
+		setIsUnlocked(false);
+	}, [invalidateAudioResources]);
 
-	const clearAudioReadiness = (alert: Alert): void => {
+	const clearAudioReadiness = useCallback((alert: Alert): void => {
 		const key = alertPlaybackKey(alert);
 		const timer = audioReadinessTimersRef.current.get(key);
 		if (timer !== undefined) clearTimeout(timer);
 		audioReadinessTimersRef.current.delete(key);
-	};
+	}, []);
 
-	const clearAllAudioReadiness = (): void => {
+	const clearAllAudioReadiness = useCallback((): void => {
 		for (const timer of audioReadinessTimersRef.current.values()) clearTimeout(timer);
 		audioReadinessTimersRef.current.clear();
-	};
+	}, []);
 
-	const scheduleAudioReadiness = (alert: Alert): void => {
+	const scheduleAudioReadiness = useCallback((alert: Alert): void => {
 		if (alert.audioReady !== false) return;
 		const key = alertPlaybackKey(alert);
 		if (audioReadinessTimersRef.current.has(key)) return;
 		const timer = setTimeout(() => {
 			audioReadinessTimersRef.current.delete(key);
-			if (!options.alertsRef.current.some((current) => alertPlaybackKey(current) === key)) return;
+			if (!alertsRef.current.some((current) => alertPlaybackKey(current) === key)) return;
 			audioErrorKeyRef.current = key;
-			options.setServerError((previous) => previous ?? {
+			setServerError((previous) => previous ?? {
 				message: {
 					type: "AUDIO_GENERATION_TIMEOUT",
 					code: "AUDIO_GENERATION_TIMEOUT",
@@ -66,18 +94,18 @@ export function useAudioController(options: AudioControllerOptions) {
 			});
 		}, 30000);
 		audioReadinessTimersRef.current.set(key, timer);
-	};
+	}, [alertsRef, setServerError]);
 
-	const clearMatchingAudioError = (playbackKey: string): void => {
+	const clearMatchingAudioError = useCallback((playbackKey: string): void => {
 		if (audioErrorKeyRef.current !== playbackKey) return;
 		audioErrorKeyRef.current = null;
-		options.setServerError((previous) => {
+		setServerError((previous) => {
 			const code = previous?.message.code ?? previous?.message.type ?? "";
 			return code.startsWith("AUDIO_") ? null : previous;
 		});
-	};
+	}, [setServerError]);
 
-	const stopCurrentAudio = (): void => {
+	const stopCurrentAudio = useCallback((): void => {
 		playbackGenerationRef.current++;
 		for (const audio of [audioRef.current, sirenRef.current]) {
 			if (!audio) continue;
@@ -89,9 +117,10 @@ export function useAudioController(options: AudioControllerOptions) {
 		currentAudioKeyRef.current = null;
 		audioFailedKeyRef.current = null;
 		reportedPlaybackFailureRef.current = null;
-	};
+	}, []);
 
-	const playAlertSound = (alert: Alert): void => {
+	const playbackContinuationRef = useRef<(alert: Alert) => void>(() => undefined);
+	const playAlertSound = useCallback((alert: Alert): void => {
 		if (!isUnlockedRef.current || readyAudioRef.current || !alert?.audio) return;
 		if (alert.audioReady === false) {
 			scheduleAudioReadiness(alert);
@@ -117,7 +146,7 @@ export function useAudioController(options: AudioControllerOptions) {
 			audioErrorKeyRef.current = playbackKey;
 			if (operation === "voice") audioFailedKeyRef.current = playbackKey;
 			console.warn("Audio playback failure", { operation, name: errorName, message: errorMessage });
-			options.setServerError({
+			setServerError({
 				message: {
 					type: "AUDIO_PLAYBACK_FAILED",
 					code: "AUDIO_PLAYBACK_FAILED",
@@ -137,7 +166,7 @@ export function useAudioController(options: AudioControllerOptions) {
 			siren.currentTime = 0;
 			siren.onended = () => {
 				if (playbackGeneration !== playbackGenerationRef.current ||
-					currentAudioKeyRef.current !== playbackKey || !options.alertsRef.current.length) return;
+					currentAudioKeyRef.current !== playbackKey || !alertsRef.current.length) return;
 				playVoice();
 			};
 			siren.onerror = () => reportPlaybackFailure(
@@ -156,10 +185,10 @@ export function useAudioController(options: AudioControllerOptions) {
 			audio.src = url;
 			audio.currentTime = 0;
 			audio.onended = () => {
-				if (!options.alertsRef.current.length) return;
-				const nextAlert = options.alertsRef.current[0];
+				if (!alertsRef.current.length) return;
+				const nextAlert = alertsRef.current[0];
 				if (nextAlert.callType?.toLowerCase() === "emergency") playSiren();
-				else playAlertSound(nextAlert);
+				else playbackContinuationRef.current(nextAlert);
 			};
 			audio.onerror = () => reportPlaybackFailure(
 				audio.error ? { name: "MediaError", message: `media error code ${audio.error.code}` } : undefined,
@@ -176,11 +205,15 @@ export function useAudioController(options: AudioControllerOptions) {
 		};
 
 		playVoice();
-	};
+	}, [alertsRef, clearMatchingAudioError, scheduleAudioReadiness, setServerError, stopCurrentAudio]);
 
-	const startUnlock = (checking: boolean): void => {
-		const authorizedClient = options.identity?.role === "user" ? options.identity.clientId : options.monitorClientId;
-		if (isUnlockedRef.current || unlockPendingRef.current || !authorizedClient || options.connectionStatus !== "connected") return;
+	useLayoutEffect(() => {
+		playbackContinuationRef.current = playAlertSound;
+	}, [playAlertSound]);
+
+	const startUnlock = useCallback((checking: boolean): void => {
+		const authorizedClient = identityRole === "user" ? identityClientId : monitorClientId;
+		if (isUnlockedRef.current || unlockPendingRef.current || !authorizedClient || connectionStatus !== "connected") return;
 		const readyAudio = new Audio(`${frontendEnvironment.appBasePath}System Ready.mp3`);
 		const generation = audioGenerationRef.current;
 		readyAudioRef.current = readyAudio;
@@ -189,7 +222,7 @@ export function useAudioController(options: AudioControllerOptions) {
 		readyAudio.onended = () => {
 			if (generation !== audioGenerationRef.current) return;
 			readyAudioRef.current = null;
-			if (options.alertsRef.current.length > 0) playAlertSound(options.alertsRef.current[0]);
+			if (alertsRef.current.length > 0) playbackContinuationRef.current(alertsRef.current[0]);
 		};
 		readyAudio.play().then(() => {
 			if (generation !== audioGenerationRef.current) {
@@ -208,25 +241,27 @@ export function useAudioController(options: AudioControllerOptions) {
 			setIsCheckingAudio(false);
 			setIsUnlocked(false);
 		});
-	};
+	}, [alertsRef, connectionStatus, identityClientId, identityRole, monitorClientId]);
 
-	const enableAudio = (): void => startUnlock(false);
+	const enableAudio = useCallback((): void => startUnlock(false), [startUnlock]);
+	const clearAudioFailure = useCallback((): void => {
+		audioFailedKeyRef.current = null;
+	}, []);
 
 	useEffect(() => {
-		if (options.authLoading || !options.identity) return;
-		const authorizedClient = options.identity.role === "user" ? options.identity.clientId : options.monitorClientId;
-		if (!authorizedClient || options.connectionStatus !== "connected" || isUnlocked) return;
+		if (authLoading || !hasIdentity) return;
+		const authorizedClient = identityRole === "user" ? identityClientId : monitorClientId;
+		if (!authorizedClient || connectionStatus !== "connected" || isUnlocked) return;
 		const attemptKey = `${authorizedClient}:${audioGenerationRef.current}`;
 		if (autoUnlockAttemptedRef.current === attemptKey) return;
 		autoUnlockAttemptedRef.current = attemptKey;
 		startUnlock(true);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [options.authLoading, options.identity, options.monitorClientId, options.connectionStatus, isUnlocked]);
+	}, [authLoading, hasIdentity, identityClientId, identityRole, monitorClientId, connectionStatus, isUnlocked, startUnlock]);
 
 	useEffect(() => {
-		if (!options.identity || isUnlocked) return;
-		const authorizedClient = options.identity.role === "user" ? options.identity.clientId : options.monitorClientId;
-		if (!authorizedClient || options.connectionStatus !== "connected") return;
+		if (!hasIdentity || isUnlocked) return;
+		const authorizedClient = identityRole === "user" ? identityClientId : monitorClientId;
+		if (!authorizedClient || connectionStatus !== "connected") return;
 		const retryUnlock = (): void => enableAudio();
 		window.addEventListener("pointerdown", retryUnlock);
 		window.addEventListener("keydown", retryUnlock);
@@ -234,34 +269,15 @@ export function useAudioController(options: AudioControllerOptions) {
 			window.removeEventListener("pointerdown", retryUnlock);
 			window.removeEventListener("keydown", retryUnlock);
 		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [options.identity, options.monitorClientId, options.connectionStatus, isUnlocked]);
+	}, [hasIdentity, identityClientId, identityRole, monitorClientId, connectionStatus, isUnlocked, enableAudio]);
 
 	useEffect(() => {
-		const authorizedClient = options.identity?.role === "user" ? options.identity.clientId : options.monitorClientId;
-		if (authorizedClient && options.connectionStatus === "connected") return;
-		invalidate();
-	}, [options.identity?.id, options.identity?.role, options.identity?.clientId, options.monitorClientId, options.connectionStatus]);
+		const authorizedClient = identityRole === "user" ? identityClientId : monitorClientId;
+		if (!authLoading && authorizedClient && connectionStatus === "connected") return;
+		invalidateAudioResources();
+	}, [authLoading, identityClientId, identityRole, monitorClientId, connectionStatus, invalidateAudioResources]);
 
-	const invalidate = (): void => {
-		audioGenerationRef.current++;
-		playbackGenerationRef.current++;
-		unlockPendingRef.current = false;
-		isUnlockedRef.current = false;
-		setIsCheckingAudio(false);
-		autoUnlockAttemptedRef.current = null;
-		setIsUnlocked(false);
-		for (const audio of [readyAudioRef.current, audioRef.current, sirenRef.current]) {
-			if (!audio) continue;
-			audio.onended = null;
-			audio.onerror = null;
-			audio.pause();
-			audio.currentTime = 0;
-		}
-		readyAudioRef.current = null;
-		currentAudioKeyRef.current = null;
-		audioFailedKeyRef.current = null;
-	};
+	useEffect(() => () => invalidateAudioResources(), [invalidateAudioResources]);
 
 	return {
 		isUnlocked,
@@ -275,9 +291,7 @@ export function useAudioController(options: AudioControllerOptions) {
 		stopCurrentAudio,
 		invalidate,
 		currentAudioKeyRef,
-		clearAudioFailure: (): void => {
-			audioFailedKeyRef.current = null;
-		},
+		clearAudioFailure,
 		scheduleAudioReadiness,
 		clearAudioReadiness,
 		clearAllAudioReadiness,

@@ -1,6 +1,6 @@
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
-import { Alert, AuthenticatedIdentity, ServerError } from "../../types";
+import { Alert, ServerError } from "../../types";
 import { frontendEnvironment } from "../../config/environment";
 
 const SOCKET_PATH = frontendEnvironment.socketPath;
@@ -20,7 +20,6 @@ export interface MonitorSocketHandlers {
 }
 
 export interface MonitorSocketOptions {
-	identity: AuthenticatedIdentity;
 	monitorClientId: number | null;
 	tabId: string;
 	isCurrent(): boolean;

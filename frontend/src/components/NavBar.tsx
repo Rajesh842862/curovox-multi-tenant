@@ -37,9 +37,11 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
   const resetAvailable = Boolean(identity && resetAllowed);
   const [showResetModal, setShowResetModal] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [profile, setProfile] = useState<{ email: string; clientName: string | null; clientCode: string | null } | null>(null);
-  const [profileLoading, setProfileLoading] = useState(false);
-  const [profileError, setProfileError] = useState("");
+  const [profileState, setProfileState] = useState<{
+    identityKey: string;
+    profile: { email: string; clientName: string | null; clientCode: string | null } | null;
+    error: string;
+  } | null>(null);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutPending, setLogoutPending] = useState(false);
 
@@ -68,25 +70,40 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
   const initials = identity?.name.split(/\s+/).filter(Boolean).slice(0, 2)
     .map((part) => part[0]?.toUpperCase()).join("") || "SA";
   const isClientUser = identity?.role === "user" && !management;
+  const identityKey = identity ? `${identity.id}:${identity.role}:${identity.clientId ?? ""}` : "anonymous";
+  const profileMatchesIdentity = profileState?.identityKey === identityKey;
+  const profile = profileMatchesIdentity ? profileState.profile : null;
+  const profileError = profileMatchesIdentity ? profileState.error : "";
+  const profileLoading = accountOpen && isClientUser && !profile && !profileError;
 
   useEffect(() => {
-    if (!accountOpen || !isClientUser || profile) return;
+    if (!accountOpen || !isClientUser || (profileMatchesIdentity && (profile || profileError))) return;
     const controller = new AbortController();
-    setProfileLoading(true);
-    setProfileError("");
     void apiRequest<{ profile?: { email: string; clientName: string | null; clientCode: string | null } }>("/api/auth/profile", { signal: controller.signal })
       .then((payload) => {
         if (!payload.profile) throw new Error("Profile unavailable.");
-        setProfile(payload.profile);
+        if (!controller.signal.aborted) {
+          setProfileState({ identityKey, profile: payload.profile, error: "" });
+        }
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) setProfileError(error instanceof Error ? error.message : "Profile unavailable.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setProfileLoading(false);
+        if (!controller.signal.aborted) {
+          setProfileState({
+            identityKey,
+            profile: null,
+            error: error instanceof Error ? error.message : "Profile unavailable.",
+          });
+        }
       });
     return () => controller.abort();
-  }, [accountOpen, isClientUser, profile]);
+  }, [accountOpen, identityKey, isClientUser, profile, profileError, profileMatchesIdentity]);
+
+  const handleAccountOpenChange = (open: boolean): void => {
+    if (open && profileMatchesIdentity && profileError) {
+      setProfileState({ identityKey, profile: null, error: "" });
+    }
+    setAccountOpen(open);
+  };
 
   const handleLogout = async (): Promise<void> => {
     if (logoutPending) return;
@@ -156,7 +173,7 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
         <FullscreenToggle />
         <ThemeToggle />
         {management && identity && (
-          <Dropdown trigger={["click"]} open={accountOpen} onOpenChange={setAccountOpen}
+          <Dropdown trigger={["click"]} open={accountOpen} onOpenChange={handleAccountOpenChange}
             menu={{ onKeyDown: (event) => {
               if (event.key === "Escape") setAccountOpen(false);
             }, items: [{
@@ -182,7 +199,7 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
               trigger={["click"]}
               placement="bottomRight"
               open={accountOpen}
-              onOpenChange={setAccountOpen}
+              onOpenChange={handleAccountOpenChange}
               dropdownRender={() => (
                 <div className="client-profile-dropdown" role="dialog" aria-label="My Profile">
                   <div className="client-profile-heading">

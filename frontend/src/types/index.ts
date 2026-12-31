@@ -126,7 +126,7 @@ export interface AlertContextValue {
 	setConnectionStatus: React.Dispatch<React.SetStateAction<ConnectionStatus>>;
 	serverError: ServerError | null;
 	setServerError: React.Dispatch<React.SetStateAction<ServerError | null>>;
-	socketRef: React.RefObject<Socket>;
+	socketRef: React.RefObject<Socket | null>;
 	audioRef: React.RefObject<HTMLAudioElement | null>;
 	sirenRef: React.RefObject<HTMLAudioElement | null>;
 	isUnlockedRef: React.RefObject<boolean>;

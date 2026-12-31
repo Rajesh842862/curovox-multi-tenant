@@ -1,19 +1,11 @@
 import useTheme from "../context/Theme/useTheme";
 
-import { useEffect, useState } from "react";
-
 const ThemeToggle = () => {
 	const { theme, setTheme } = useTheme();
-	const [pressed, setPressed] = useState(theme === "dark");
-
-	useEffect(() => {
-		setPressed(theme === "dark");
-	}, [theme]);
+	const pressed = theme === "dark";
 
 	const handleToggle = () => {
 		const newVal = !pressed;
-
-		setPressed(newVal);
 		setTheme(newVal ? "dark" : "light");
 	};
 

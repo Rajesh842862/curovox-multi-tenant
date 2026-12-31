@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Socket } from "socket.io-client";
 import { AlertContext } from "./AlertContext";
 import {
 	Alert,
@@ -25,6 +24,7 @@ import {
 	removeAlertBySource,
 } from "./monitoring/alertState";
 import { useMonitoringLifecycle } from "./monitoring/useMonitoringLifecycle";
+import { createUuidV4 } from "../utils/uuid";
 
 const emptyReportResponse = (): ReportResponse => ({
 	success: false,
@@ -47,6 +47,14 @@ interface AlertProviderProps {
 }
 
 const AlertProvider = ({ children }: AlertProviderProps) => {
+	const { identity } = useSession();
+	const identityScopeKey = identity
+		? `${identity.id}:${identity.role}:${identity.clientId ?? ""}`
+		: "anonymous";
+	return <AlertProviderScope key={identityScopeKey}>{children}</AlertProviderScope>;
+};
+
+const AlertProviderScope = ({ children }: AlertProviderProps) => {
 	const { identity, authLoading } = useSession();
 	const [alerts, setAlerts] = useState<Alert[]>([]);
 	const [monitorClientId, setMonitorClientId] = useState<number | null>(null);
@@ -59,12 +67,11 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 	const [formLoading, setFormLoading] = useState(false);
 	const [excelData, setExcelData] = useState<ReportResponse>(emptyReportResponse());
 
-	const socketRef = useRef<Socket | null>(null);
 	const alertCounter = useRef(0);
 	const alertsRef = useRef<Alert[]>([]);
 	const lastSnapshotKeyRef = useRef("");
-	const monitorTabIdRef = useRef<string>(
-		sessionStorage.getItem("curovox-monitor-tab-id") ?? crypto.randomUUID(),
+	const [monitorTabId] = useState(() =>
+		sessionStorage.getItem("curovox-monitor-tab-id") ?? createUuidV4(),
 	);
 
 	const audio = useAudioController({
@@ -75,24 +82,11 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		alertsRef,
 		setServerError,
 	});
+	const { stopCurrentAudio, clearAudioFailure } = audio;
 
 	useEffect(() => {
-		sessionStorage.setItem("curovox-monitor-tab-id", monitorTabIdRef.current);
-	}, []);
-
-	useEffect(() => {
-		setMonitorClientId(null);
-		audio.clearAllAudioReadiness();
-		setFrom("");
-		setTo("");
-		setReportData([]);
-		setFormError("");
-		setFormLoading(false);
-		setExcelData(emptyReportResponse());
-		// Audio methods are stable for this lifecycle; adding the aggregate
-		// controller object would rerun this identity reset on every render.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [identity?.clientId, identity?.id, identity?.role]);
+		sessionStorage.setItem("curovox-monitor-tab-id", monitorTabId);
+	}, [monitorTabId]);
 
 	const handleNewAlert = (data: Alert): void => {
 		if (isTerminalAlert(data)) {
@@ -210,19 +204,18 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		audio.clearAudioFailure();
 	};
 
-	useMonitoringLifecycle({
+	const monitoring = useMonitoringLifecycle({
 		authLoading,
 		identity,
 		monitorClientId,
-		tabId: monitorTabIdRef.current,
-		socketRef,
+		tabId: monitorTabId,
 		setAlerts: (nextAlerts) => {
 			alertsRef.current = nextAlerts;
 			setAlerts(nextAlerts);
 		},
 		setConnectionStatus,
 		setServerError,
-		clearAudioReadiness: audio.clearAllAudioReadiness,
+		invalidateAudio: audio.invalidate,
 		handleNewAlert,
 		handleAudioReady,
 		handleExistingAlerts,
@@ -250,8 +243,7 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 	});
 
 	const selectMonitorClient = (clientId: number | null): void => {
-		socketRef.current?.disconnect();
-		socketRef.current = null;
+		monitoring.disconnect();
 		audio.invalidate();
 		audio.clearAllAudioReadiness();
 		alertsRef.current = [];
@@ -266,15 +258,15 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		try {
 			const data = await apiRequest<{ success?: boolean; message?: string }>("/api/reset-alerts", {
 				method: "POST",
-				headers: { "x-monitor-tab-id": monitorTabIdRef.current },
+				headers: { "x-monitor-tab-id": monitorTabId },
 				body: JSON.stringify(body),
 			});
 			if (data?.success) {
-				audio.stopCurrentAudio();
+				stopCurrentAudio();
 				alertsRef.current = [];
 				setAlerts([]);
 				lastSnapshotKeyRef.current = "";
-				audio.clearAudioFailure();
+				clearAudioFailure();
 				return;
 			}
 			setServerError({ message: { type: "reset-alerts", message: data?.message ?? "Unable to reset alerts." }, time: new Date() });
@@ -282,8 +274,7 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 			const message = error instanceof ApiError ? error.message : "Unable to reset alerts.";
 			setServerError({ message: { type: "reset-alerts", message }, time: new Date() });
 		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [identity?.role, monitorClientId]);
+	}, [clearAudioFailure, identity?.role, monitorClientId, monitorTabId, stopCurrentAudio]);
 
 	const contextValue: AlertContextValue = {
 		alerts,
@@ -297,7 +288,7 @@ const AlertProvider = ({ children }: AlertProviderProps) => {
 		setConnectionStatus,
 		serverError,
 		setServerError,
-		socketRef: socketRef as React.RefObject<Socket>,
+		socketRef: monitoring.socketRef,
 		audioRef: audio.audioRef,
 		sirenRef: audio.sirenRef,
 		isUnlockedRef: audio.isUnlockedRef,
