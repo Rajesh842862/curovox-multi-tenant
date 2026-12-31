@@ -2,14 +2,15 @@
   "name": "backend",
   "version": "1.0.0",
   "description": "",
-  "main": "server.ts",
+  "main": "dist/server.js",
   "scripts": {
     "start": "node dist/server.js",
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
     "dev": "nodemon --exec tsx server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude dist/**",
-    "super-admin": "tsx scripts/createSuperAdmin.ts"
+    "super-admin": "node dist/scripts/createSuperAdmin.js",
+    "super-admin:dev": "tsx scripts/createSuperAdmin.ts"
   },
   "keywords": [],
   "author": "",
@@ -32,6 +33,7 @@
     "node-edge-tts": "^1.2.12",
     "pino": "10.4.0",
     "pino-http": "11.0.0",
+    "pino-pretty": "13.2.0",
     "socket.io": "^4.8.3",
     "zod": "4.6.7"
   },
@@ -42,7 +44,6 @@
     "@types/node": "^26.1.1",
     "@types/supertest": "7.2.1",
     "nodemon": "^3.1.11",
-    "pino-pretty": "13.2.0",
     "supertest": "7.3.2",
     "tsx": "^4.23.1",
     "typescript": "^7.0.2",

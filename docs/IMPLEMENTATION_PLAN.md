@@ -39,6 +39,22 @@ data leakage.
   DevTools MCP; `@playwright/test` is intentionally absent from the current
   frontend manifest.
 
+### Backend production build compatibility — verified 2026-12-31
+
+- `npm run build` clears stale `backend/dist` output and compiles through
+  `backend/tsconfig.build.json`. The verified output contains only JavaScript
+  files and preserves the backend module directories, including the compiled
+  Super Admin script and masked-password prompt.
+- Production start remains `node dist/server.js`. The production Super Admin
+  command runs `node dist/scripts/createSuperAdmin.js`; development retains the
+  `tsx` command as `super-admin:dev`.
+- Compiled path checks resolve `.env` from the backend working directory and
+  resolve `public/audio/` and the Kokoro cache from the backend package root.
+- Backend typecheck and all 29 regression tests pass. The production build and
+  compiled Super Admin module loading pass without invoking the server, database,
+  monitoring, audio generation, or account creation. Production deployment and
+  Linux ONNX Runtime execution remain untested.
+
 ### Current phase boundary
 
 - Original implementation Phases 01–12 are preserved as historical phase records;
