@@ -1,7 +1,7 @@
 import { ChartPie, ChevronLeft, RotateCcw } from "lucide-react";
 import { LogoutOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons";
 import { App as AntApp, Avatar, Button, Descriptions, Divider, Dropdown, Modal, Tag, Tooltip } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import LOGO from "../assets/logo/CurovoxPlusLogo.png";
 import DarkLogo from "../assets/logo/DarkModeCurovoxPlusLogo.png"
@@ -42,6 +42,8 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
     profile: { email: string; clientName: string | null; clientCode: string | null } | null;
     error: string;
   } | null>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
+  const profileDropdownRef = useRef<HTMLDivElement>(null);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [logoutPending, setLogoutPending] = useState(false);
 
@@ -97,6 +99,27 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
       });
     return () => controller.abort();
   }, [accountOpen, identityKey, isClientUser, profile, profileError, profileMatchesIdentity]);
+
+  useEffect(() => {
+    if (!accountOpen || !isClientUser) return;
+
+    const handlePointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (profileTriggerRef.current?.contains(target) || profileDropdownRef.current?.contains(target)) return;
+      setAccountOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setAccountOpen(false);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [accountOpen, isClientUser]);
 
   const handleAccountOpenChange = (open: boolean): void => {
     if (open && profileMatchesIdentity && profileError) {
@@ -201,7 +224,7 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
               open={accountOpen}
               onOpenChange={handleAccountOpenChange}
               dropdownRender={() => (
-                <div className="client-profile-dropdown" role="dialog" aria-label="My Profile">
+                <div ref={profileDropdownRef} className="client-profile-dropdown" role="dialog" aria-label="My Profile">
                   <div className="client-profile-heading">
                     <Avatar className="client-profile-large-avatar" size={44}>{initials}</Avatar>
                     <div className="client-profile-heading-copy">
@@ -244,6 +267,7 @@ const NavBar = ({ variant = "monitor", collapsed = false, onToggleSidebar, onOpe
               )}
               >
                 <button
+                  ref={profileTriggerRef}
                   type="button"
                   className="client-profile-trigger"
                   aria-label="Open profile menu"
