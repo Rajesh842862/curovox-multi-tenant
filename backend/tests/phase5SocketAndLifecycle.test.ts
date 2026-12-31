@@ -158,7 +158,7 @@ describe("Phase 5 Socket.IO authorization and lifecycle characterization", () =>
 		expect(isRuntimeReady({ ...ready, shuttingDown: true })).toBe(false);
 	});
 
-	it("wires the extracted Express composition to the existing health contracts", async () => {
+	it("wires the Express health routes and trusts only loopback proxy client IPs", async () => {
 		const app = createApp({
 			pool: {} as never,
 			sessionRepository: repository,
@@ -172,14 +172,26 @@ describe("Phase 5 Socket.IO authorization and lifecycle characterization", () =>
 			isReady: () => false,
 			isShuttingDown: () => false,
 		});
+		app.get("/__test/client-ip", (req, res) => res.status(200).json({ ip: req.ip }));
 
 		const live = await request(app).get("/health/live");
 		const ready = await request(app).get("/health/ready");
+		const forwarded = await request(app)
+			.get("/__test/client-ip")
+			.set("X-Forwarded-For", "198.51.100.44, 203.0.113.27");
+		const login = await request(app)
+			.post("/api/auth/login")
+			.set("X-Forwarded-For", "198.51.100.44, 203.0.113.27")
+			.send({});
 
+		expect(app.get("trust proxy")).toBe("loopback");
 		expect(live.status).toBe(200);
 		expect(live.body).toEqual({ success: true, status: "live" });
 		expect(ready.status).toBe(503);
 		expect(ready.body).toEqual({ success: false, status: "not_ready" });
+		expect(forwarded.status).toBe(200);
+		expect(forwarded.body).toEqual({ ip: "203.0.113.27" });
+		expect(login.status).toBe(401);
 	});
 
 	it("wires both authenticated namespaces through the extracted Socket.IO composition", async () => {

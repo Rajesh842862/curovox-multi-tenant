@@ -48,6 +48,7 @@ export interface CreateAppOptions {
 
 export function createApp(options: CreateAppOptions): Express {
 	const app = express();
+	app.set("trust proxy", "loopback");
 
 	app.use(cors({
 		origin: environment.FRONTEND_URL,
